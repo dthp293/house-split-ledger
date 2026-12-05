@@ -637,6 +637,10 @@
         // Dòng "pay" là một lần chuyển tiền đã ghi, không phải khoản mua.
         const buys = D.items.filter((it) => !it.pay),
           pays = D.items.filter((it) => it.pay);
+        // ID nằm ở nhiều dòng (dòng bị chép): server không xoá, nên không hiện nút xoá; xoá dòng thừa trong sheet.
+        const idCount = new Map();
+        D.items.forEach((it) => idCount.set(it.id, (idCount.get(it.id) || 0) + 1));
+        const dup = (it) => idCount.get(it.id) > 1;
         ['p-from', 'p-to'].forEach((id) => {
           const el = $(id),
             v = el.value;
@@ -657,8 +661,9 @@
                     )
                     .join('');
                   const err = R.errors[it.id];
-                  const del =
-                    pendingDelete === it.id
+                  const del = dup(it)
+                    ? ''
+                    : pendingDelete === it.id
                       ? `<button data-del-yes="${esc(it.id)}">Xoá</button><button data-del-no>Huỷ</button>`
                       : `<button data-del="${esc(it.id)}" aria-label="Xoá khoản ${esc(it.w)}">✕</button>`;
                   return `<div class="grid item${err ? ' has-err' : ''}"><div class="c-w"><div class="t">${esc(it.w)}</div>
@@ -709,8 +714,9 @@
           .map((it) => {
             const err = R.errors[it.id],
               to = it.ex.indexOf(false);
-            const del =
-              pendingDelete === it.id
+            const del = dup(it)
+              ? ''
+              : pendingDelete === it.id
                 ? `<button data-del-yes="${esc(it.id)}">Xoá lần ghi này</button><button data-del-no>Huỷ</button>`
                 : `<button data-del="${esc(it.id)}">Hoàn tác</button>`;
             const who = err
