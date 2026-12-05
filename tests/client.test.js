@@ -26,8 +26,14 @@ test('fractions of a yen are shown with fraction characters', () => {
 
 test('every value put into the page goes through esc()', () => {
   // Names, item text, dates and history text come from the shared sheet.
-  for (const field of ['it.w', 'it.date', 'h.tx', 'h.d', 'd.w']) {
+  for (const field of ['it.w', 'it.date', 'h.tx', 'h.d', 'd.w', 'n', 'w', 'err', 'nm(i)', 'nm(t.from)', 'nm(t.to)']) {
     const raw = new RegExp('\\$\\{' + field.replace('.', '\\.') + '\\}');
     assert.equal(raw.test(script), false, field + ' is inserted without esc()');
   }
+});
+
+test('settling sends the version seen when the confirm box opened, not a reloaded one', () => {
+  assert.match(script, /settleVersion = D\.version;\s*\$\('confirm'\)\.hidden = false;/);
+  assert.match(script, /run\('settle', \[settleVersion\]/);
+  assert.match(script, /!\$\('confirm'\)\.hidden && D\.version !== settleVersion/);
 });

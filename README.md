@@ -65,7 +65,8 @@ CI runs the same checks on every pull request and every push to `main`, and Code
 
 ## Notes
 
-- Don't edit the remainders or the data version in the "Cài đặt" sheet by hand while the app is in use.
+- Don't edit the remainders, the data version or the pending-settlement cell in the "Cài đặt" sheet by hand while the app is in use.
+- Add purchases through the app. A row typed into "Khoản mua" by hand has no ID, so the app shows a warning and won't settle until it is removed.
 - Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Google Sheets' own version history (File → Version history) records every change as well.
 - Keep the web app URL, the spreadsheet ID and any spending data out of this repository.
 

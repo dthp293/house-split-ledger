@@ -63,7 +63,8 @@ CI chạy các bước kiểm tra này ở mỗi pull request và mỗi lần pu
 
 ## Lưu ý
 
-- Không sửa tay phần lẻ hoặc phiên bản dữ liệu trong trang "Cài đặt" khi app đang được dùng.
+- Không sửa tay phần lẻ, phiên bản dữ liệu hay ô lần chốt đang ghi trong trang "Cài đặt" khi app đang được dùng.
+- Thêm khoản mua qua app. Dòng gõ tay vào trang "Khoản mua" không có ID, nên app sẽ cảnh báo và không cho chốt cho đến khi xoá dòng đó.
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
 - Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
 
