@@ -49,7 +49,7 @@
         padding: 20px 16px 48px;
       }
       .wrap {
-        max-width: 760px;
+        max-width: 980px;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
@@ -130,20 +130,94 @@
         border-color: var(--accent);
         font-weight: 500;
       }
-      .form {
+      /* Bảng khoản mua: mỗi khoản một hàng, cùng cột với hàng thêm mới ở cuối. */
+      .grid {
         display: grid;
-        grid-template-columns: 130px minmax(0, 1fr) minmax(0, 0.8fr) 120px;
+        grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.9fr) 6.5rem;
         gap: 10px;
-        align-items: end;
+        align-items: center;
       }
-      .form .full {
-        grid-column: 1/-1;
+      .thead {
+        font-size: 12px;
+        color: var(--muted);
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      .thead .r,
+      .item .c-a {
+        text-align: right;
+      }
+      .item {
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .item .t {
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+      .item .m {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .item .c-a {
+        font-weight: 600;
+        white-space: nowrap;
+        padding-right: 6px;
+      }
+      .item .c-x {
+        display: flex;
+        justify-content: flex-end;
+        gap: 4px;
+      }
+      .item .c-x button {
+        padding: 3px 9px;
+        font-size: 13px;
+      }
+      .item.has-err {
+        background: color-mix(in srgb, var(--bad) 7%, transparent);
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .chip {
+        font-size: 12px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--ink);
+        white-space: nowrap;
+      }
+      .chip.off {
+        background: transparent;
+        color: var(--muted);
+        text-decoration: line-through;
+        opacity: 0.7;
+      }
+      .add-row {
+        padding-top: 12px;
+      }
+      .add-row .c-x button {
+        width: 100%;
+      }
+      .add-meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 8px;
+        font-size: 13px;
+      }
+      .add-meta input[type='date'] {
+        width: auto;
+        padding: 4px 8px;
       }
       .chk {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        margin-right: 14px;
+        gap: 5px;
+        margin-right: 10px;
         font-size: 14px;
       }
       .err {
@@ -157,39 +231,13 @@
       .num {
         font-variant-numeric: tabular-nums;
       }
-      .item {
-        display: flex;
-        gap: 10px;
-        align-items: flex-start;
-        padding: 10px 0;
-        border-top: 1px solid var(--line);
-      }
-      .item:first-child {
-        border-top: 0;
-      }
-      .item .main {
-        flex: 1;
-        min-width: 0;
-      }
-      .item .t {
-        font-weight: 500;
-        overflow-wrap: anywhere;
-      }
-      .item .m {
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .item .amt {
-        font-weight: 600;
-        white-space: nowrap;
-      }
       .people {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 10px;
       }
       .person {
-        border: 1px solid var(--line);
+        background: var(--bg);
         border-radius: 10px;
         padding: 12px;
         display: flex;
@@ -208,8 +256,12 @@
         justify-content: space-between;
         gap: 8px;
       }
+      .person.total .big {
+        font-size: 24px;
+        margin-top: 2px;
+      }
       .person .big {
-        font-size: 16px;
+        font-size: 17px;
         font-weight: 600;
         margin-top: 6px;
       }
@@ -279,7 +331,7 @@
       }
       .names {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr)) 120px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 10px;
       }
       #loading {
@@ -294,18 +346,51 @@
       #app[hidden] {
         display: none !important;
       }
-      @media (max-width: 620px) {
-        .form {
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      @media (max-width: 760px) {
+        .people {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        .form .w {
-          grid-column: 1/-1;
+      }
+      /* Màn hình hẹp: mỗi khoản thành một thẻ hai dòng. */
+      @media (max-width: 620px) {
+        .thead {
+          display: none;
+        }
+        .grid {
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          grid-template-areas: 'w w a' 'p u x';
+          gap: 4px 10px;
+        }
+        .c-w {
+          grid-area: w;
+        }
+        .c-p {
+          grid-area: p;
+          font-size: 13px;
+          color: var(--muted);
+        }
+        .c-a {
+          grid-area: a;
+        }
+        .c-u {
+          grid-area: u;
+        }
+        .c-x {
+          grid-area: x;
+        }
+        .add-row {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-areas: 'w w' 'p a' 'u u' 'x x';
+          gap: 8px 10px;
+        }
+        .add-row .c-p {
+          color: inherit;
         }
         .people {
           grid-template-columns: minmax(0, 1fr);
         }
         .names {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+          grid-template-columns: minmax(0, 1fr);
         }
       }
     </style>
@@ -321,34 +406,43 @@
       <p id="top-err" class="err" hidden></p>
 
       <div id="app" hidden>
-        <section aria-labelledby="h-add">
-          <h2 id="h-add">Thêm khoản mua</h2>
-          <form id="add-form" class="form" novalidate>
-            <label><span class="lbl">Ngày</span><input type="date" id="f-date" /></label>
-            <label class="w"
-              ><span class="lbl">Món / nơi mua</span><input type="text" id="f-w" maxlength="100" placeholder="Siêu thị"
-            /></label>
-            <label
-              ><span class="lbl">Ai trả</span
-              ><select id="f-p"></select
-            ></label>
-            <label
-              ><span class="lbl">Số tiền (¥)</span><input type="text" id="f-a" inputmode="numeric" placeholder="1200"
-            /></label>
-            <div class="full">
-              <span class="lbl">Mặc định chia đều cho cả 3 người. Đánh dấu ai không dùng món này:</span>
-              <div id="f-ex"></div>
-            </div>
-            <div class="full actions">
-              <button type="submit" class="primary" id="f-submit">Thêm</button><span id="f-msg" class="err"></span>
-            </div>
-          </form>
-        </section>
-
         <section aria-labelledby="h-items">
           <h2 id="h-items">Khoản mua chưa chốt</h2>
-          <div id="items"></div>
-          <p id="total" class="note num"></p>
+          <div>
+            <div class="grid thead" aria-hidden="true">
+              <span>Món / nơi mua</span><span>Ai trả</span><span class="r">Số tiền</span><span>Ai dùng chung</span
+              ><span></span>
+            </div>
+            <div id="items"></div>
+            <form id="add-form" class="add-form" novalidate aria-label="Thêm khoản mua">
+              <div class="grid add-row">
+                <input
+                  class="c-w"
+                  type="text"
+                  id="f-w"
+                  maxlength="100"
+                  placeholder="Món / nơi mua mới"
+                  aria-label="Món / nơi mua"
+                />
+                <select class="c-p" id="f-p" aria-label="Ai trả"></select>
+                <input
+                  class="c-a num"
+                  type="text"
+                  id="f-a"
+                  inputmode="numeric"
+                  placeholder="Số tiền ¥"
+                  aria-label="Số tiền (¥)"
+                />
+                <div class="c-u" id="f-use" role="group" aria-label="Ai dùng chung"></div>
+                <div class="c-x"><button type="submit" class="primary" id="f-submit">Thêm</button></div>
+              </div>
+              <div class="add-meta">
+                <label>Ngày <input type="date" id="f-date" /></label>
+                <span class="note">Chia đều cho những người được đánh dấu.</span>
+                <span id="f-msg" class="err"></span>
+              </div>
+            </form>
+          </div>
         </section>
 
         <section aria-labelledby="h-result">
@@ -391,14 +485,6 @@
                 <label><span class="lbl">Người 1</span><input type="text" id="s-n0" maxlength="30" /></label>
                 <label><span class="lbl">Người 2</span><input type="text" id="s-n1" maxlength="30" /></label>
                 <label><span class="lbl">Người 3</span><input type="text" id="s-n2" maxlength="30" /></label>
-                <label
-                  ><span class="lbl">Chuyển tiền tròn đến</span
-                  ><select id="s-step">
-                    <option value="1">¥1</option>
-                    <option value="10">¥10</option>
-                    <option value="100">¥100</option>
-                  </select></label
-                >
               </div>
               <div class="actions"><button id="s-save">Lưu cài đặt</button><span id="s-msg" class="note"></span></div>
             </div>
@@ -440,7 +526,8 @@
       let D = null,
         busy = false,
         pendingDelete = null,
-        settleVersion = null;
+        settleVersion = null,
+        settleShown = null;
       const nm = (i) => D.names[i];
 
       async function run(fn, args, msgEl) {
@@ -481,12 +568,12 @@
           keep = sel.value;
         sel.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
         if (keep !== '') sel.value = keep;
-        const exBox = $('f-ex'),
-          exKeep = [0, 1, 2].map((i) => $('f-ex' + i)?.checked || false);
-        exBox.innerHTML = D.names
+        const useBox = $('f-use'),
+          useKeep = [0, 1, 2].map((i) => $('f-use' + i)?.checked ?? true);
+        useBox.innerHTML = D.names
           .map(
             (n, i) =>
-              `<label class="chk"><input type="checkbox" id="f-ex${i}"${exKeep[i] ? ' checked' : ''}>${esc(n)} không dùng</label>`,
+              `<label class="chk"><input type="checkbox" id="f-use${i}"${useKeep[i] ? ' checked' : ''}>${esc(n)}</label>`,
           )
           .join('');
         // Dữ liệu đổi trong lúc hộp xác nhận chốt sổ đang mở: đóng hộp, bắt xem lại số mới.
@@ -501,33 +588,40 @@
           (D.items.length
             ? D.items
                 .map((it) => {
-                  const n = it.ex.filter((x) => !x).length,
-                    exN = it.ex.map((x, i) => (x ? nm(i) : null)).filter(Boolean);
+                  const chips = it.ex
+                    .map(
+                      (x, i) =>
+                        `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}</span>`,
+                    )
+                    .join('');
                   const err = R.errors[it.id];
                   const del =
                     pendingDelete === it.id
                       ? `<button data-del-yes="${esc(it.id)}">Xoá</button><button data-del-no>Huỷ</button>`
                       : `<button data-del="${esc(it.id)}" aria-label="Xoá khoản ${esc(it.w)}">✕</button>`;
-                  return `<div class="item"><div class="main"><div class="t">${esc(it.w)}</div>
-      <div class="m">${esc(it.date)} · ${esc(nm(it.p) ?? '?')} trả · ${n === 3 ? 'chia 3 người' : 'chia ' + n + ' người'}${exN.length ? ' (trừ ' + exN.map(esc).join(', ') + ')' : ''}</div>
-      ${err ? `<div class="err">${esc(err)}</div>` : ''}</div>
-      <span class="amt num">${yen(it.a)}</span><span class="actions">${del}</span></div>`;
+                  return `<div class="grid item${err ? ' has-err' : ''}"><div class="c-w"><div class="t">${esc(it.w)}</div>
+      <div class="m">${esc(it.date)}</div>${err ? `<div class="err">${esc(err)}</div>` : ''}</div>
+      <div class="c-p">${esc(nm(it.p) ?? '?')} trả</div><div class="c-a num">${yen(it.a)}</div>
+      <div class="c-u chips">${chips}</div><div class="c-x">${del}</div></div>`;
                 })
                 .join('')
-            : '<p class="note">Chưa có khoản nào. Thêm khoản mua đầu tiên ở trên.</p>');
-        $('total').textContent = D.items.length ? `Tổng chi chưa chốt: ${yen(R.total)}` : '';
+            : '<p class="note">Chưa có khoản nào. Thêm khoản mua đầu tiên ở dòng dưới.</p>');
         // people
-        $('people').innerHTML = [0, 1, 2]
-          .map((i) => {
-            const r = R.r[i];
-            return `<div class="person"><div class="name">${esc(nm(i))}</div>
+        const totalCard = `<div class="person total"><div class="lbl">Tổng chi chưa chốt</div>
+    <div class="big num">${yen(R.total)}</div><div class="note">${D.items.length} khoản</div></div>`;
+        $('people').innerHTML =
+          totalCard +
+          [0, 1, 2]
+            .map((i) => {
+              const r = R.r[i];
+              return `<div class="person"><div class="name">${esc(nm(i))}</div>
     <div class="row"><span>Đã trả</span><span class="num">${yen(R.paid[i])}</span></div>
     <div class="row"><span>Phần phải chịu</span><span class="num">${fmt6(R.owe[i])}</span></div>
     ${D.carry[i] ? `<div class="row"><span>Phần lẻ lần trước</span><span class="num">${fmt6(D.carry[i], true)}</span></div>` : ''}
     <div class="big num ${R.ok && r > 0 ? 'good' : R.ok && r < 0 ? 'bad' : ''}">${!R.ok ? '—' : r > 0 ? 'Được nhận ' + yen(r) : r < 0 ? 'Cần trả ' + yen(-r) : 'Không phải chuyển'}</div>
     ${R.ok && R.newCarry[i] ? `<div class="carry num">Ghi lại cho lần sau: ${fmt6(R.newCarry[i], true)}</div>` : ''}</div>`;
-          })
-          .join('');
+            })
+            .join('');
         // transfers
         const unit = D.step === 1 ? '¥1' : yen(D.step);
         if (!R.ok) {
@@ -566,7 +660,6 @@
           const el = $('s-n' + i);
           if (document.activeElement !== el) el.value = D.names[i];
         });
-        $('s-step').value = String(D.step);
       }
 
       $('f-date').value = today();
@@ -574,7 +667,7 @@
         e.preventDefault();
         const w = $('f-w').value.trim(),
           aRaw = $('f-a').value.replace(/[,\s¥]/g, ''),
-          ex = [0, 1, 2].map((i) => $('f-ex' + i).checked);
+          ex = [0, 1, 2].map((i) => !$('f-use' + i).checked);
         $('f-msg').textContent = '';
         if (!w) {
           $('f-msg').textContent = 'Nhập món hoặc nơi mua.';
@@ -587,7 +680,7 @@
           return;
         }
         if (ex.every(Boolean)) {
-          $('f-msg').textContent = 'Phải có ít nhất 1 người dùng món này.';
+          $('f-msg').textContent = 'Đánh dấu ít nhất 1 người dùng món này.';
           return;
         }
         $('f-submit').disabled = true;
@@ -598,7 +691,7 @@
         if (ok) {
           $('f-w').value = '';
           $('f-a').value = '';
-          [0, 1, 2].forEach((i) => ($('f-ex' + i).checked = false));
+          [0, 1, 2].forEach((i) => ($('f-use' + i).checked = true));
           $('f-w').focus();
         }
       });
@@ -633,6 +726,7 @@
           return;
         }
         settleVersion = D.version;
+        settleShown = { step: D.step, transfers: D.result.transfers, newCarry: D.result.newCarry };
         $('confirm').hidden = false;
       };
       $('confirm-no').onclick = () => {
@@ -640,7 +734,7 @@
       };
       $('confirm-yes').onclick = async () => {
         $('confirm-yes').disabled = true;
-        const ok = await run('settle', [settleVersion], $('settle-msg'));
+        const ok = await run('settle', [settleVersion, settleShown], $('settle-msg'));
         $('confirm-yes').disabled = false;
         $('confirm').hidden = true;
         if (ok) $('settle-msg').textContent = 'Đã chốt sổ. Phần lẻ được giữ lại cho lần sau.';
@@ -662,7 +756,7 @@
           $('s-msg').textContent = 'Nhập đủ tên 3 người.';
           return;
         }
-        const ok = await run('saveSettings', [{ names, step: +$('s-step').value }], $('s-msg'));
+        const ok = await run('saveSettings', [{ names }], $('s-msg'));
         if (ok) $('s-msg').textContent = 'Đã lưu.';
       };
       $('reload').onclick = load;

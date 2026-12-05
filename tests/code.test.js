@@ -25,6 +25,7 @@ class FakeSheet {
     this.failDeleteAfter = Infinity; // simulate Google stopping the script during a settle
     this.maxRows = 1000; // rows in the grid, like a new Google Sheet
     this.frozen = 0;
+    this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
   }
   getMaxRows() {
     return this.maxRows;
@@ -47,6 +48,7 @@ class FakeSheet {
   }
   getRange(r, c, nr = 1, nc = 1) {
     const rows = this.rows;
+    const sheet = this;
     return {
       getValues() {
         const out = [];
@@ -72,6 +74,12 @@ class FakeSheet {
         return this.getValues()[0][0];
       },
       clearDataValidations() {},
+      setDataValidation(rule) {
+        if (sheet.failValidation) throw new Error('Exceeded maximum execution time');
+        assert.equal(rule, 'checkbox');
+        assert.deepEqual([c, nc], [6, 3]);
+        for (let i = 0; i < nr; i++) sheet.checkboxRows.add(r + i);
+      },
     };
   }
   appendRow(row) {
@@ -103,7 +111,10 @@ beforeEach(() => {
     getSpreadsheetTimeZone: () => 'Asia/Tokyo',
   };
   ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => spreadsheet,
+      newDataValidation: () => ({ requireCheckbox: () => ({ build: () => 'checkbox' }) }),
+    },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
     HtmlService: {},
@@ -374,4 +385,122 @@ test('the purchases sheet never runs out of rows after many deletes and settles'
   d = app.deleteItem(d.items[0].id);
   assert.equal(d.items.length, 0);
   assert.ok(s.maxRows - s.rows.length >= 100);
+});
+
+const OLD_ITEM_HEADER = [
+  'ID',
+  'Ngày',
+  'Món / nơi mua',
+  'Ai trả (người số)',
+  'Số tiền (¥)',
+  'Người 1 không dùng',
+  'Người 2 không dùng',
+  'Người 3 không dùng',
+];
+
+test('use columns are named after the people and store who uses each item', () => {
+  app.getData();
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'], step: 1 });
+  const d = app.addItem(item(0, 900, [false, true, false]));
+  const s = sheets['Khoản mua'];
+  assert.deepEqual(s.rows[0].slice(5), ['An dùng', 'Bình dùng', 'Chi dùng']);
+  assert.deepEqual([...s.rows[1].slice(5)], [true, false, true]);
+  assert.ok(s.checkboxRows.has(2));
+  assert.equal(s.checkboxRows.size, 1); // never the whole column
+  assert.deepEqual(d.items[0].ex, [false, true, false]);
+  app.saveSettings({ names: ['=A', 'Bình', 'Chi'], step: 1 });
+  assert.equal(s.rows[0][5], '=A dùng');
+});
+
+test('a new sheet gets use columns named from the settings', () => {
+  app.getData();
+  assert.deepEqual(sheets['Khoản mua'].rows[0].slice(5), ['Tôi dùng', 'Bạn A dùng', 'Bạn B dùng']);
+});
+
+test('a sheet with the old "không dùng" columns is converted on first open', () => {
+  app.getData();
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'], step: 1 });
+  const s = sheets['Khoản mua'];
+  s.rows = [
+    OLD_ITEM_HEADER.slice(),
+    ['a', '2026-01-01', 'Món A', 1, 300, false, false, false],
+    ['b', '2026-01-01', 'Món B', 1, 300, true, false, true],
+    ['', '', '', '', '', '', '', ''],
+  ];
+  const d = app.getData();
+  assert.deepEqual(s.rows[0].slice(5), ['An dùng', 'Bình dùng', 'Chi dùng']);
+  assert.deepEqual(s.rows[1].slice(5), [true, true, true]);
+  assert.deepEqual(s.rows[2].slice(5), [false, true, false]);
+  assert.deepEqual(s.rows[3].slice(5), ['', '', '']); // empty rows stay empty
+  assert.deepEqual([...s.checkboxRows].sort(), [2, 3, 4]);
+  assert.deepEqual(
+    d.items.map((i) => i.ex),
+    [
+      [false, false, false],
+      [true, false, true],
+    ],
+  );
+  assert.deepEqual(d.result.owe, [600, 600 + 1800, 600]); // in sixths: A split 3 ways, B for person 2 only
+  // Opening again changes nothing.
+  app.getData();
+  assert.deepEqual(s.rows[2].slice(5), [false, true, false]);
+});
+
+test('an old-layout sheet is read with the old meaning if nothing has converted it yet', () => {
+  app.getData();
+  const s = sheets['Khoản mua'];
+  s.rows = [OLD_ITEM_HEADER.slice(), ['b', '2026-01-01', 'Món B', 1, 300, true, false, true]];
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.read_().items[0].ex)), [true, false, true]);
+});
+
+test('saving names from the page keeps the rounding step set in the sheet', () => {
+  app.saveSettings({ names: ['A', 'B', 'C'], step: 100 });
+  const d = app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.deepEqual(d.names, ['An', 'Bình', 'Chi']);
+  assert.equal(d.step, 100);
+});
+
+test('a conversion stopped midway is redone from scratch, never flipped twice', () => {
+  app.getData();
+  const s = sheets['Khoản mua'];
+  s.rows = [OLD_ITEM_HEADER.slice(), ['b', '2026-01-01', 'Món B', 1, 300, true, false, true]];
+  s.failValidation = true;
+  assert.throws(() => app.getData(), /Exceeded/);
+  assert.deepEqual([...s.rows[1].slice(5)], [true, false, true]); // nothing changed yet
+  s.failValidation = false;
+  const d = app.getData();
+  assert.deepEqual([...s.rows[1].slice(5)], [false, true, false]);
+  assert.deepEqual(d.items[0].ex, [true, false, true]);
+});
+
+test('names that would recreate the old headers are refused', () => {
+  app.getData();
+  assert.throws(
+    () => app.saveSettings({ names: ['Người 1 không', 'Người 2 không', 'Người 3 không'] }),
+    /trùng tiêu đề cột kiểu cũ/,
+  );
+  const d = app.saveSettings({ names: ['Người 1 không', 'B', 'C'] }); // one match alone is harmless
+  assert.equal(sheets['Khoản mua'].rows[0][5], 'Người 1 không dùng');
+  assert.equal(app.addItem(item(0, 300, [false, true, true])).items[0].ex[1], true);
+  assert.deepEqual(d.names, ['Người 1 không', 'B', 'C']);
+});
+
+const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
+
+test('settling checks the numbers shown, so a rounding step changed in the sheet is caught', () => {
+  const d = addSample();
+  sheets['Cài đặt'].rows[3][1] = 100; // someone edits B4 by hand; the version does not change
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
+  const fresh = app.getData();
+  assert.equal(fresh.items.length, 3); // nothing was settled
+  assert.equal(fresh.history.length, 0);
+  const s = app.settle(fresh.version, shownOf(fresh));
+  assert.equal(s.items.length, 0);
+  assert.deepEqual(s.carry, fresh.result.newCarry);
+});
+
+test('settling also catches an amount edited by hand in the sheet', () => {
+  const d = addSample();
+  sheets['Khoản mua'].rows[1][4] = 9999;
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
 });
