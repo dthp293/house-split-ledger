@@ -1,0 +1,16 @@
+
+# <type>(<scope>): <summary>     ← imperative, lowercase, no period, ≤ 72 chars
+#
+# type:  feat | fix | test | ci | chore | docs | refactor | style
+# scope: split, items, settle, history, settings, sheet, ui,
+#        ci, deps, repo, security
+#
+# Body (optional): why this change. Wrap at 72 characters.
+#
+# Footer (optional):
+#   BREAKING CHANGE: <effect on existing sheets and how to migrate>
+#   Co-Authored-By: <name> <email>
+#
+# One commit per role: server → page → tests → ci/config → docs.
+# Never commit spending data, sheet IDs or web app URLs.
+# Full rules: CONTRIBUTING.md
