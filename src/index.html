@@ -506,10 +506,7 @@
             <button id="settle" class="primary">Chốt sổ</button><span id="settle-msg" class="note"></span>
           </div>
           <div id="confirm" class="confirm" hidden>
-            <div>
-              Mọi lần chuyển đã được ghi. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của
-              từng người được giữ lại cho lần sau.
-            </div>
+            <div id="confirm-text"></div>
             <div class="actions">
               <button id="confirm-yes" class="primary">Chốt sổ</button><button id="confirm-no">Huỷ</button>
             </div>
@@ -853,6 +850,11 @@
           $('p-amt').focus();
           return;
         }
+        if (busy) {
+          // Đang tải: giữ form và số đã nhập, bấm lại sau.
+          $('p-msg').textContent = 'Đang tải dữ liệu, thử lại sau giây lát.';
+          return;
+        }
         paySaving = true;
         $('p-submit').disabled = true;
         const ok = await run(
@@ -866,16 +868,12 @@
           $('pay-form').hidden = true;
           $('pay-msg').textContent = `Đã ghi: ${nm(from)} → ${nm(to)} ${yen(+raw)}.`;
         } else {
-          // Tải lại số mới; nếu số đã đổi, form tự đóng và báo xem lại.
+          // Đóng form và tải số mới: số trong form (kể cả số đã hiện lúc mở) có thể đã cũ, kể cả khi
+          // phiên bản dữ liệu không đổi (ví dụ ai đó sửa B4 trong sheet). Bấm Đã chuyển lại để mở form với số mới.
           const m = $('p-msg').textContent;
-          try {
-            D = await call('getData');
-            render();
-          } catch {
-            // Giữ lỗi trên màn hình; nút Tải lại thử lại sau.
-          }
-          if ($('pay-form').hidden) $('pay-msg').textContent = m;
-          else $('p-msg').textContent = m;
+          $('pay-form').hidden = true;
+          await run('getData', [], $('top-err'));
+          $('pay-msg').textContent = m;
         }
       });
       $('settle').onclick = () => {
@@ -895,12 +893,20 @@
         }
         settleVersion = D.version;
         settleShown = { step: D.step, transfers: D.result.transfers, newCarry: D.result.newCarry };
+        $('confirm-text').textContent = D.items.some((it) => it.pay)
+          ? 'Mọi lần chuyển đã được ghi. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.'
+          : 'Kỳ này không ai phải chuyển tiền. Khi chốt, các khoản mua được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.';
         $('confirm').hidden = false;
       };
       $('confirm-no').onclick = () => {
         $('confirm').hidden = true;
       };
       $('confirm-yes').onclick = async () => {
+        if (busy) {
+          // Đang tải: giữ hộp xác nhận, bấm lại sau.
+          $('settle-msg').textContent = 'Đang tải dữ liệu, thử lại sau giây lát.';
+          return;
+        }
         $('confirm-yes').disabled = true;
         const ok = await run('settle', [settleVersion, settleShown], $('settle-msg'));
         $('confirm-yes').disabled = false;
@@ -908,12 +914,8 @@
         if (ok) $('settle-msg').textContent = 'Đã chốt sổ. Phần lẻ được giữ lại cho lần sau.';
         else {
           const m = $('settle-msg').textContent;
-          try {
-            D = await call('getData');
-            render();
-          } catch {
-            // Keep the settle error on screen; the Reload button retries.
-          }
+          // Tải lại qua run() để không chạy song song với lần tải khác; lỗi tải hiện ở đầu trang.
+          await run('getData', [], $('top-err'));
           $('settle-msg').textContent = m;
         }
       };
