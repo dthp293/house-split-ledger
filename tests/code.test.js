@@ -23,7 +23,22 @@ class FakeSheet {
     this.name = name;
     this.rows = [];
     this.failDeleteAfter = Infinity; // simulate Google stopping the script during a settle
+    this.maxRows = 1000; // rows in the grid, like a new Google Sheet
+    this.frozen = 0;
     this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
+  }
+  getMaxRows() {
+    return this.maxRows;
+  }
+  getMaxColumns() {
+    return 26;
+  }
+  getFrozenRows() {
+    return this.frozen;
+  }
+  insertRowsAfter(after, n) {
+    assert.ok(after <= this.maxRows);
+    this.maxRows += n;
   }
   getName() {
     return this.name;
@@ -58,6 +73,7 @@ class FakeSheet {
       getValue() {
         return this.getValues()[0][0];
       },
+      clearDataValidations() {},
       setDataValidation(rule) {
         if (sheet.failValidation) throw new Error('Exceeded maximum execution time');
         assert.equal(rule, 'checkbox');
@@ -68,12 +84,18 @@ class FakeSheet {
   }
   appendRow(row) {
     this.rows.push(row.map(write));
+    this.maxRows = Math.max(this.maxRows, this.rows.length);
   }
   deleteRow(i) {
     if (this.failDeleteAfter-- <= 0) throw new Error('Exceeded maximum execution time');
+    // Like Sheets: the grid shrinks, and the last non-frozen row cannot be deleted.
+    if (this.maxRows - 1 <= this.frozen) throw new Error('It is not possible to delete all non-frozen rows.');
     this.rows.splice(i - 1, 1);
+    this.maxRows--;
   }
-  setFrozenRows() {}
+  setFrozenRows(n) {
+    this.frozen = n;
+  }
 }
 
 let app;
@@ -345,6 +367,24 @@ test('a history sheet from before the settle id column gets the new header', () 
   ]);
   app.getData();
   assert.equal(sheets['Lịch sử chốt'].rows[0][7], 'Mã lần chốt');
+});
+
+test('the purchases sheet never runs out of rows after many deletes and settles', () => {
+  app.getData();
+  let d;
+  const s = sheets['Khoản mua'];
+  s.maxRows = 4; // header plus three rows left in the grid
+  for (let round = 0; round < 5; round++) {
+    app.addItem(item(0, 300));
+    app.addItem(item(1, 600));
+    d = app.addItem(item(2, 900));
+    d = app.settle(d.version);
+    assert.equal(d.items.length, 0);
+  }
+  d = app.addItem(item(0, 300));
+  d = app.deleteItem(d.items[0].id);
+  assert.equal(d.items.length, 0);
+  assert.ok(s.maxRows - s.rows.length >= 100);
 });
 
 const OLD_ITEM_HEADER = [
