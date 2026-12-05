@@ -11,7 +11,7 @@ This repository holds only code, never anyone's spending data.
 
 ## How the split works
 
-- Each purchase is split evenly between the people who use it. Everyone shares by default; untick whoever doesn't use an item.
+- Each purchase is split evenly between the people who use it. Everyone shares by default; tick whoever doesn't use an item.
 - All amounts are whole numbers of sixths of a yen, so shares such as ⅓ or ⅔ of a yen are kept exactly, with no rounding error.
 - Transfers are always whole amounts (¥1, ¥10 or ¥100, set in Settings). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step.
 - With three people, each settlement needs at most two transfers.
@@ -59,7 +59,7 @@ npm run check   # ESLint, Prettier check and tests
 
 The tests in [`tests/`](tests) run `src/Code.js` against an in-memory stand-in for Google Sheets. They include a 300-settlement run that compares every remainder with an exact fraction ledger.
 
-CI runs the same checks on every push and pull request, and CodeQL scans the code for security issues.
+CI runs the same checks on every pull request and every push to `main`, and CodeQL scans the code for security issues.
 
 `src/appsscript.json` is only needed if you sync the code with [clasp](https://github.com/google/clasp). Never commit `.clasp.json`; it is listed in `.gitignore`.
 

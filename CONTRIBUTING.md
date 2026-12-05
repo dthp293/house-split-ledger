@@ -133,7 +133,7 @@ npm run check
   - `code.test.js` runs `src/Code.js` against an in-memory stand-in for Google Sheets: splits, exclusions, input checks, formula text (the stand-in rejects any text Sheets would run as a formula), delete, settle and history, a settle stopped midway, version conflicts, lock failure, settings, rows without an ID, sheets with another layout, and a 300-settlement run against an exact fraction ledger.
   - `client.test.js` checks that the page script parses, that fractions of a yen are shown correctly, that every value from the sheet goes through `esc()`, and that settling sends the version seen when the confirm box opened.
 
-`.github/workflows/codeql.yml` scans the code on every push, every pull request and once a week. Dependabot proposes dependency and action updates monthly.
+`.github/workflows/codeql.yml` scans the code on every pull request, every push to `main` and once a week. Dependabot proposes dependency and action updates monthly.
 
 ## 6. Release checklist (in the PR)
 
