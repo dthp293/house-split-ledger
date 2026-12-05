@@ -1,0 +1,76 @@
+# Sổ chia tiền nhà
+
+[![CI](https://github.com/dthp293/house-split-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/dthp293/house-split-ledger/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/dthp293/house-split-ledger/actions/workflows/codeql.yml/badge.svg)](https://github.com/dthp293/house-split-ledger/actions/workflows/codeql.yml)
+
+[English](README.md) | Tiếng Việt
+
+Web app nhỏ cho 3 người ở chung, mỗi người mua đồ chung ở một nơi và vài ngày chia tiền một lần.
+App chạy bằng Google Apps Script và lưu dữ liệu trong một Google Sheet riêng tư của bạn.
+Repo này chỉ chứa code, không bao giờ chứa dữ liệu chi tiêu của ai.
+
+## Cách chia tiền
+
+- Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người cùng dùng; bỏ chọn người nào không dùng món đó.
+- Mọi số tiền được tính bằng số nguyên theo đơn vị ⅙ yên, nên phần như ⅓ hay ⅔ yên được giữ chính xác, không có sai số làm tròn.
+- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, chọn trong Cài đặt). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn.
+- Với 3 người, mỗi lần chốt cần tối đa 2 lệnh chuyển.
+- Sau khi mọi người đã chuyển tiền, bấm **Chốt sổ**: các khoản mua được chuyển vào trang "Lịch sử chốt" kèm đầy đủ chi tiết, và phần lẻ được giữ lại.
+
+## Cài đặt (khoảng 5 phút)
+
+Dùng tài khoản Google cá nhân.
+
+1. Tạo một Google Sheet mới.
+2. Trong sheet, chọn **Tiện ích mở rộng → Apps Script**.
+3. Trong trình soạn thảo Apps Script:
+   - Mở file `Code.gs` có sẵn, thay toàn bộ nội dung bằng [`src/Code.js`](src/Code.js).
+   - Bấm dấu **+** cạnh "Tệp" → **HTML**, đặt tên `index` (không gõ đuôi `.html`), dán nội dung [`src/index.html`](src/index.html).
+   - Bấm **Lưu**.
+4. Bấm **Triển khai → Tùy chọn triển khai mới**, chọn loại **Ứng dụng web**:
+   - **Thực thi dưới dạng:** Người dùng truy cập ứng dụng web
+   - **Người có quyền truy cập:** Bất kỳ ai có Tài khoản Google
+   - Bấm **Triển khai**, cho phép quyền truy cập khi được hỏi, rồi chép **URL ứng dụng web**.
+5. Chia sẻ Google Sheet cho 2 người còn lại với quyền **Người chỉnh sửa**. App chạy bằng tài khoản của người đang dùng, nên chỉ ai sửa được sheet mới đọc và ghi được dữ liệu.
+6. Gửi URL ứng dụng web cho 2 người. Lần đầu mở, mỗi người cho phép quyền truy cập một lần.
+7. Mở app, vào **Cài đặt** ở cuối trang để đặt tên 3 người.
+
+Lần đầu dùng, app tự tạo 3 trang: "Khoản mua", "Cài đặt" và "Lịch sử chốt".
+
+### Cảnh báo "Google chưa xác minh ứng dụng này"
+
+Google hiện cảnh báo này với script bạn tự viết. Chọn **Nâng cao → Đi tới … (không an toàn)** để tiếp tục.
+Script chỉ xin quyền với chính bảng tính chứa nó (dòng `@OnlyCurrentDoc` trong `Code.js`).
+
+### Cập nhật code
+
+Sau khi sửa code trong trình soạn thảo, chọn **Triển khai → Quản lý các lần triển khai → Chỉnh sửa (biểu tượng bút) → Phiên bản: Phiên bản mới → Triển khai**. URL giữ nguyên.
+
+## Phát triển
+
+Cần Node.js 22 trở lên.
+
+```bash
+npm ci
+npm run check   # ESLint, kiểm tra Prettier và chạy test
+```
+
+Các test trong [`tests/`](tests) chạy `src/Code.js` trên một bản giả lập Google Sheets trong bộ nhớ. Trong đó có một lượt chạy 300 lần chốt sổ, so từng phần lẻ với một sổ tính bằng phân số chính xác.
+
+CI chạy các bước kiểm tra này mỗi lần push và mỗi pull request, còn CodeQL quét code để tìm lỗi bảo mật.
+
+`src/appsscript.json` chỉ cần khi đồng bộ code bằng [clasp](https://github.com/google/clasp). Không commit `.clasp.json`; file này đã có trong `.gitignore`.
+
+## Lưu ý
+
+- Không sửa tay phần lẻ hoặc phiên bản dữ liệu trong trang "Cài đặt" khi app đang được dùng.
+- Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
+- Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
+
+## Bảo mật
+
+Xem [SECURITY.md](SECURITY.md).
+
+## Giấy phép
+
+[MIT](LICENSE)
