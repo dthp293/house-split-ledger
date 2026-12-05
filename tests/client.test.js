@@ -5,7 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
-const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+// The page has exactly one inline script. Cut it out by position, not with a tag regex: this is reading
+// our own file, not filtering untrusted HTML (CodeQL js/bad-tag-filter).
+const start = html.indexOf('<script>');
+const end = html.lastIndexOf('</script>');
+assert.ok(start >= 0 && end > start, 'src/index.html has one inline <script>');
+const script = html.slice(start + '<script>'.length, end);
 
 test('the page script parses', () => {
   assert.doesNotThrow(() => new Function(script));
