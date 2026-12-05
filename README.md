@@ -31,7 +31,7 @@ Use a personal Google account.
    - Click **+** next to Files → **HTML**, name it `index` (without `.html`), and paste [`src/index.html`](src/index.html).
    - Click **Save**.
 4. Click **Deploy → New deployment**, choose **Web app**:
-   - **Execute as:** User accessing the web app
+   - **Execute as:** User accessing the web app. **Never choose "Me".** With "Me", every request runs with your permissions, so anyone who has the URL and a Google account can read, add, delete and settle, even without access to the sheet.
    - **Who has access:** Anyone with a Google account
    - Click **Deploy**, allow access when asked, and copy the **Web app URL**.
 5. Share the Google Sheet with the other two people as **Editors**. The app runs as whoever is using it, so only people who can edit the sheet can read or change the data.
@@ -39,6 +39,18 @@ Use a personal Google account.
 7. Open the app and set the three names under **Cài đặt** (Settings) at the bottom.
 
 On first use the app creates three sheets: "Khoản mua" (purchases), "Cài đặt" (settings) and "Lịch sử chốt" (settlement history).
+
+### Check who can see the data
+
+Do this after the first deployment and after any change to the deployment settings:
+
+1. Open the web app URL in a private (incognito) window and sign in **only** with a Google account the sheet is **not** shared with.
+2. The page should load but show a red error and no purchases, names or amounts. That account can't read the sheet, so the app can't either.
+3. If you see data, the deployment runs as "Me". Open **Deploy → Manage deployments → Edit (pencil)**, set **Execute as** to "User accessing the web app" and deploy, then check again. Look through **File → Version history** in the sheet for changes you don't recognise. Changes made through the app while it ran as "Me" all show your name.
+
+The settings chosen in the Deploy dialog are the ones that apply. `src/appsscript.json` sets the same values but is only used with clasp.
+
+If a person with access gets an error, the browser is usually signed in to a different Google account, or to several accounts (the app runs as the browser's default account). Open the URL with the account the sheet is shared with, for example in a private window.
 
 ### "Google hasn't verified this app"
 

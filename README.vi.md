@@ -29,7 +29,7 @@ Dùng tài khoản Google cá nhân.
    - Bấm dấu **+** cạnh "Tệp" → **HTML**, đặt tên `index` (không gõ đuôi `.html`), dán nội dung [`src/index.html`](src/index.html).
    - Bấm **Lưu**.
 4. Bấm **Triển khai → Tùy chọn triển khai mới**, chọn loại **Ứng dụng web**:
-   - **Thực thi dưới dạng:** Người dùng truy cập ứng dụng web
+   - **Thực thi dưới dạng:** Người dùng truy cập ứng dụng web. **Không bao giờ chọn "Tôi".** Với "Tôi", mọi lệnh chạy bằng quyền của bạn, nên ai có URL và có tài khoản Google đều xem, thêm, xoá và chốt sổ được, kể cả khi không được chia sẻ sheet.
    - **Người có quyền truy cập:** Bất kỳ ai có Tài khoản Google
    - Bấm **Triển khai**, cho phép quyền truy cập khi được hỏi, rồi chép **URL ứng dụng web**.
 5. Chia sẻ Google Sheet cho 2 người còn lại với quyền **Người chỉnh sửa**. App chạy bằng tài khoản của người đang dùng, nên chỉ ai sửa được sheet mới đọc và ghi được dữ liệu.
@@ -37,6 +37,18 @@ Dùng tài khoản Google cá nhân.
 7. Mở app, vào **Cài đặt** ở cuối trang để đặt tên 3 người.
 
 Lần đầu dùng, app tự tạo 3 trang: "Khoản mua", "Cài đặt" và "Lịch sử chốt".
+
+### Kiểm tra ai xem được dữ liệu
+
+Làm sau lần triển khai đầu tiên và sau mỗi lần đổi cài đặt triển khai:
+
+1. Mở URL ứng dụng web trong cửa sổ ẩn danh và **chỉ** đăng nhập bằng một tài khoản Google **không** được chia sẻ sheet.
+2. Trang phải mở được nhưng chỉ hiện lỗi màu đỏ, không có khoản mua, tên hay số tiền nào. Tài khoản đó không đọc được sheet thì app cũng không đọc được.
+3. Nếu vẫn thấy dữ liệu, tức là bản triển khai đang chạy dưới dạng "Tôi". Vào **Triển khai → Quản lý các lần triển khai → Chỉnh sửa (biểu tượng bút)**, đặt **Thực thi dưới dạng** là "Người dùng truy cập ứng dụng web" rồi triển khai, sau đó kiểm tra lại. Xem **Tệp → Lịch sử phiên bản** của sheet để tìm thay đổi lạ. Mọi thay đổi qua app trong thời gian chạy dưới dạng "Tôi" đều mang tên bạn.
+
+Cài đặt chọn trong hộp thoại Triển khai mới là cài đặt có hiệu lực. `src/appsscript.json` đặt cùng giá trị nhưng chỉ được dùng khi đồng bộ bằng clasp.
+
+Nếu người có quyền vẫn gặp lỗi, thường là trình duyệt đang đăng nhập một tài khoản Google khác, hoặc nhiều tài khoản cùng lúc (app chạy bằng tài khoản mặc định của trình duyệt). Hãy mở URL bằng đúng tài khoản được chia sẻ sheet, ví dụ trong cửa sổ ẩn danh.
 
 ### Cảnh báo "Google chưa xác minh ứng dụng này"
 
