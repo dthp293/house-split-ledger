@@ -1,0 +1,6 @@
+node_modules/
+# clasp keeps the script ID and login here; never commit them.
+.clasp.json
+.clasprc.json
+.env
+.DS_Store
