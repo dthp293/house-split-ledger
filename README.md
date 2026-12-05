@@ -13,7 +13,7 @@ This repository holds only code, never anyone's spending data.
 
 - Each purchase is split evenly between the people who use it. Everyone is ticked by default; untick whoever doesn't use an item. In the sheet these are checkbox columns named after each person ("An dùng" = An uses it).
 - All amounts are whole numbers of sixths of a yen, so shares such as ⅓ or ⅔ of a yen are kept exactly, with no rounding error.
-- Transfers are always whole amounts (¥1, ¥10 or ¥100, set in cell B4 of the "Cài đặt" sheet). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step. When a remainder is exactly half a step, the earlier person in the list (Người 1, 2, 3) is the one rounded up.
+- Transfers are always whole amounts (¥1, ¥10 or ¥100, set in cell B4 of the "Cài đặt" sheet). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step. When a remainder is exactly half a step, the earlier person in the list (Người 1, 2, 3) is the one rounded up, so they pay half a step less (or receive half a step more) this time and the difference is carried.
 - With three people, each settlement needs at most two transfers.
 - Each transfer has a **Đã chuyển** (paid) button. Press it after sending the money; the amount is filled in and can be changed to what was really sent. A recorded transfer is a row in "Khoản mua" with an ID starting `pay:`; it counts towards the balances but not towards spending. If the amount differs from the one shown, the remaining transfers are recalculated. A wrong record can be undone with **Hoàn tác** until the period is settled; after that, record a transfer the other way in the new period. The confirm box before settling lists every recorded transfer so mistakes can be caught first.
 - When every transfer is recorded, press **Chốt sổ** (Settle): the purchases and the recorded transfers move to the "Lịch sử chốt" (settlement history) sheet with full detail, and the remainders are kept. The app refuses to settle while a transfer is still unrecorded.
@@ -65,6 +65,19 @@ Deploy the new version **before** anyone opens the app or runs a function in the
 
 Code from before the **Đã chuyển** button reads recorded transfers as purchases. The balances stay right, but spending totals look too high and it allows settling with transfers left, so don't roll back while transfers are recorded.
 
+## Using the app
+
+Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit.
+
+1. **Add a purchase** under **Khoản mua chưa chốt** (unsettled purchases): pick the date, type what was bought or where, choose who paid, enter the amount in whole yen and untick anyone who doesn't use it. Press **Thêm** (Add).
+2. **Delete a wrong purchase** with **✕** on its row, then **Xoá** (Delete) to confirm. Once a period is settled, its purchases can no longer be deleted.
+3. **Check the result** under **Kết quả** (Result): each person's balance, and the transfers needed to even up. **Chi tiết từng người** (details per person) shows each person's share of every purchase.
+4. **Record each transfer** after sending the money: press **Đã chuyển** (paid) next to it, change the amount if a different amount was sent, and press **Ghi đã chuyển** (record). A transfer that isn't in the list, such as one sent to the wrong person, goes through **Ghi một lần chuyển khác…** (record another transfer). Recorded transfers are listed under **Đã chuyển kỳ này** (paid this period); **Hoàn tác** (undo) removes a wrong one.
+5. **Settle** with **Chốt sổ** once no transfers are left. Check the transfers listed in the confirm box, then press **Chốt sổ** again. The period moves to **Lịch sử chốt sổ** (settlement history) and a new period starts with the remainders.
+6. **Settings** at the bottom of the page change the three names. The rounding step can only be changed in cell B4 of the "Cài đặt" sheet; change it right after a settlement, when there are no recorded transfers yet.
+
+The page reloads its data when you come back to the tab. Press **Tải lại** (reload) to load it at any time. If someone else changed the data in the meantime, the app refuses the write, shows an error and loads the new numbers; check them and try again.
+
 ## Development
 
 Requires Node.js 22 or later.
@@ -81,6 +94,8 @@ CI runs the same checks on every pull request and every push to `main`, and Code
 `src/appsscript.json` is only needed if you sync the code with [clasp](https://github.com/google/clasp). Never commit `.clasp.json`; it is listed in `.gitignore`.
 
 ## Notes
+
+Most of these points only matter if someone edits the sheet by hand.
 
 - Don't edit the remainders, the data version or the pending-settlement cell in the "Cài đặt" sheet by hand while the app is in use.
 - Add purchases through the app. A row typed into "Khoản mua" by hand has no ID, so the app shows a warning and won't settle until it is removed.
