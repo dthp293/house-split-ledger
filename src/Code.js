@@ -26,7 +26,21 @@ const HISTORY_HEADERS = [
   'Phần lẻ trước (⅙ ¥)',
   'Phần lẻ sau (⅙ ¥)',
   'Các khoản đã chốt (JSON)',
+  'Mã lần chốt',
 ];
+const SETTINGS_LABELS = [
+  'Tên người 1',
+  'Tên người 2',
+  'Tên người 3',
+  'Chuyển tiền tròn đến (¥)',
+  'Phần lẻ người 1 (⅙ ¥)',
+  'Phần lẻ người 2 (⅙ ¥)',
+  'Phần lẻ người 3 (⅙ ¥)',
+  'Phiên bản dữ liệu',
+];
+const PENDING_LABEL = 'Lần chốt đang ghi (app tự quản lý)';
+// Một ô của Google Sheets chứa tối đa 50.000 ký tự.
+const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
 const MAX_AMOUNT = 1e9;
 
@@ -39,6 +53,9 @@ function doGet() {
 /* ---------- Hàm gọi từ giao diện ---------- */
 
 function getData() {
+  setup_();
+  // Một lần chốt trước bị dừng giữa chừng: hoàn tất nó trước khi trả dữ liệu.
+  if (pending_()) return withLock_(() => pack_(read_()));
   return pack_(read_());
 }
 
@@ -90,6 +107,7 @@ function settle(expectedVersion) {
     if (st.version !== Number(expectedVersion)) {
       throw new Error('Dữ liệu vừa có người thay đổi. Trang đã tải lại số mới, hãy xem lại rồi chốt lại.');
     }
+    if (st.badRows.length) throw new Error(badRowsMessage_(st.badRows));
     const r = compute_(st);
     if (!r.ok) throw new Error('Còn khoản mua bị lỗi. Sửa hoặc xoá khoản đó trước khi chốt.');
     if (!st.items.length && !r.transfers.length) throw new Error('Chưa có gì để chốt.');
@@ -99,25 +117,28 @@ function settle(expectedVersion) {
           .map((t) => st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US'))
           .join('; ')
       : 'Không ai phải chuyển';
-    const when = Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
-
-    // 1. Ghi lịch sử trước, kèm toàn bộ khoản mua để có thể khôi phục nếu cần.
-    sheet_(SHEET_HISTORY).appendRow([
-      "'" + when,
-      st.items.length,
-      r.total,
-      txt_(txText),
-      JSON.stringify(st.carry),
-      JSON.stringify(r.newCarry),
-      JSON.stringify(st.items),
-    ]);
-    // 2. Lưu phần lẻ mới.
-    sheet_(SHEET_SETTINGS)
-      .getRange(5, 2, 3, 1)
-      .setValues(r.newCarry.map((v) => [v]));
-    // 3. Xoá đúng các khoản vừa chốt.
-    deleteRowsById_(st.items.map((it) => it.id));
-    setVersion_(st.version + 1);
+    const p = {
+      id: Utilities.getUuid(),
+      ids: st.items.map((it) => it.id),
+      when: Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm'),
+      total: r.total,
+      tx: txText,
+      before: st.carry,
+      carry: r.newCarry,
+      version: st.version + 1,
+    };
+    const pendingText = JSON.stringify(p);
+    if (JSON.stringify(st.items).length > MAX_CELL_TEXT || pendingText.length > MAX_CELL_TEXT) {
+      throw new Error(
+        'Có quá nhiều khoản (' +
+          st.items.length +
+          ') để lưu vào một dòng lịch sử. Xoá bớt vài khoản, chốt, rồi thêm lại.',
+      );
+    }
+    // Ghi kế hoạch chốt vào một ô trước khi đổi bất cứ gì. Nếu Google dừng script giữa chừng,
+    // lần gọi sau đọc ô này và làm nốt các bước còn lại, nên không bao giờ tính trùng hay mất khoản.
+    sheet_(SHEET_SETTINGS).getRange(10, 2).setValue(txt_(pendingText));
+    finishSettle_(p);
     return pack_(read_());
   });
 }
@@ -129,11 +150,13 @@ function compute_(st) {
     owe = [0, 0, 0],
     detail = [[], [], []],
     errors = {};
+  let errorCount = 0;
   st.items.forEach((it) => {
     const n = it.ex.filter((x) => !x).length;
     const e = itemError_(it, n);
     if (e) {
       errors[it.id] = e;
+      errorCount++;
       return;
     }
     paid[it.p] += it.a;
@@ -186,7 +209,7 @@ function compute_(st) {
     transfers: transfers,
     detail: detail,
     errors: errors,
-    ok: Object.keys(errors).length === 0,
+    ok: errorCount === 0 && !(st.badRows && st.badRows.length),
     total: paid[0] + paid[1] + paid[2],
   };
 }
@@ -210,29 +233,54 @@ function sheet_(name) {
 
 function setup_() {
   const ss = ss_();
-  if (!ss.getSheetByName(SHEET_SETTINGS)) {
+  const settings = ss.getSheetByName(SHEET_SETTINGS);
+  if (!settings) {
     const s = ss.insertSheet(SHEET_SETTINGS);
-    s.getRange(1, 1, 9, 2).setValues([
-      ['Tên người 1', 'Tôi'],
-      ['Tên người 2', 'Bạn A'],
-      ['Tên người 3', 'Bạn B'],
-      ['Chuyển tiền tròn đến (¥)', 1],
-      ['Phần lẻ người 1 (⅙ ¥)', 0],
-      ['Phần lẻ người 2 (⅙ ¥)', 0],
-      ['Phần lẻ người 3 (⅙ ¥)', 0],
-      ['Phiên bản dữ liệu', 0],
-      ['Ghi chú', 'Trang này do web app quản lý. Không sửa tay phần lẻ hoặc phiên bản.'],
-    ]);
+    const values = [['Tôi'], ['Bạn A'], ['Bạn B'], [1], [0], [0], [0], [0]];
+    s.getRange(1, 1, 10, 2).setValues(
+      SETTINGS_LABELS.map((l, i) => [l, values[i][0]]).concat([
+        ['Ghi chú', 'Trang này do web app quản lý. Không sửa tay phần lẻ, phiên bản hay lần chốt đang ghi.'],
+        [PENDING_LABEL, ''],
+      ]),
+    );
+  } else {
+    checkHeaders_(settings, SETTINGS_LABELS, true);
+    if (settings.getRange(10, 1).getValue() === '') settings.getRange(10, 1).setValue(PENDING_LABEL);
   }
-  if (!ss.getSheetByName(SHEET_ITEMS)) {
+  const items = ss.getSheetByName(SHEET_ITEMS);
+  if (!items) {
     const s = ss.insertSheet(SHEET_ITEMS);
     s.getRange(1, 1, 1, ITEM_HEADERS.length).setValues([ITEM_HEADERS]);
     s.setFrozenRows(1);
+  } else {
+    checkHeaders_(items, ITEM_HEADERS, false);
   }
-  if (!ss.getSheetByName(SHEET_HISTORY)) {
+  const history = ss.getSheetByName(SHEET_HISTORY);
+  if (!history) {
     const s = ss.insertSheet(SHEET_HISTORY);
     s.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
     s.setFrozenRows(1);
+  } else {
+    // Sheet tạo trước khi có cột "Mã lần chốt" chỉ có 7 cột: thêm tiêu đề cột 8.
+    checkHeaders_(history, HISTORY_HEADERS.slice(0, 7), false);
+    if (history.getRange(1, 8).getValue() === '') history.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
+  }
+}
+
+// Trang trùng tên nhưng khác cấu trúc (ví dụ bảng tính cũ) thì báo lỗi, không đọc sai.
+function checkHeaders_(sheet, expected, vertical) {
+  const got = vertical
+    ? sheet
+        .getRange(1, 1, expected.length, 1)
+        .getValues()
+        .map((r) => r[0])
+    : sheet.getRange(1, 1, 1, expected.length).getValues()[0];
+  if (expected.some((h, i) => String(got[i]) !== h)) {
+    throw new Error(
+      'Trang "' +
+        sheet.getName() +
+        '" không đúng cấu trúc của app (dòng tiêu đề khác). Hãy dùng một Google Sheet mới, hoặc đổi tên trang đó.',
+    );
   }
 }
 
@@ -250,7 +298,13 @@ function read_() {
   if (!carry.every(Number.isInteger) || carry[0] + carry[1] + carry[2] !== 0) {
     throw new Error('Phần lẻ ở trang Cài đặt không hợp lệ: phải là số nguyên và tổng bằng 0.');
   }
-  const items = rows_(SHEET_ITEMS, 8)
+  const all = rows_(SHEET_ITEMS, 8);
+  // Dòng gõ tay không có ID thì app không xoá được khi chốt: báo ra thay vì lặng lẽ bỏ qua.
+  const badRows = [];
+  all.forEach((r, i) => {
+    if (r[0] === '' && r.slice(1).some((v) => v !== '' && v !== false)) badRows.push(i + 2);
+  });
+  const items = all
     .filter((r) => r[0] !== '')
     .map((r) => ({
       id: String(r[0]),
@@ -270,7 +324,15 @@ function read_() {
       tx: String(r[3]),
       carry: safeJson_(r[5]),
     }));
-  return { names: names, step: step, carry: carry, version: version, items: items, history: history };
+  return {
+    names: names,
+    step: step,
+    carry: carry,
+    version: version,
+    items: items,
+    history: history,
+    badRows: badRows,
+  };
 }
 
 function rows_(name, cols) {
@@ -281,14 +343,11 @@ function rows_(name, cols) {
 
 function deleteRowsById_(ids) {
   const s = sheet_(SHEET_ITEMS);
-  const set = {};
-  ids.forEach((id) => {
-    set[id] = true;
-  });
+  const set = new Set(ids);
   const col = rows_(SHEET_ITEMS, 1);
   let removed = 0;
   for (let i = col.length - 1; i >= 0; i--) {
-    if (set[String(col[i][0])]) {
+    if (set.has(String(col[i][0]))) {
       s.deleteRow(i + 2);
       removed++;
     }
@@ -300,6 +359,50 @@ function setVersion_(v) {
   sheet_(SHEET_SETTINGS).getRange(8, 2).setValue(v);
 }
 
+function badRowsMessage_(rows) {
+  return (
+    'Trang "Khoản mua" có dòng thiếu ID (dòng ' +
+    rows.join(', ') +
+    '). Xoá các dòng đó trong sheet rồi thêm lại qua app.'
+  );
+}
+
+function pending_() {
+  const v = sheet_(SHEET_SETTINGS).getRange(10, 2).getValue();
+  if (v === '' || v == null) return null;
+  const p = safeJson_(v);
+  if (!p || !Array.isArray(p.ids) || !Array.isArray(p.carry)) {
+    throw new Error('Ô "' + PENDING_LABEL + '" ở trang Cài đặt bị hỏng. Kiểm tra trang Lịch sử chốt rồi xoá ô đó.');
+  }
+  return p;
+}
+
+// Làm các bước của một lần chốt. Chạy lại nhiều lần vẫn cho cùng kết quả.
+function finishSettle_(p) {
+  const hs = sheet_(SHEET_HISTORY);
+  const last = hs.getLastRow();
+  if (!(last > 1 && String(hs.getRange(last, 8).getValue()) === p.id)) {
+    const ids = new Set(p.ids);
+    const items = read_().items.filter((it) => ids.has(it.id));
+    hs.appendRow([
+      "'" + p.when,
+      items.length,
+      p.total,
+      txt_(p.tx),
+      JSON.stringify(p.before),
+      JSON.stringify(p.carry),
+      JSON.stringify(items),
+      txt_(p.id),
+    ]);
+  }
+  deleteRowsById_(p.ids);
+  // Phần lẻ (dòng 5–7) và phiên bản (dòng 8) ghi cùng một lần.
+  sheet_(SHEET_SETTINGS)
+    .getRange(5, 2, 4, 1)
+    .setValues(p.carry.map((v) => [v]).concat([[p.version]]));
+  sheet_(SHEET_SETTINGS).getRange(10, 2).setValue('');
+}
+
 function pack_(st) {
   return {
     names: st.names,
@@ -309,6 +412,7 @@ function pack_(st) {
     items: st.items,
     history: st.history,
     result: compute_(st),
+    warnings: st.badRows.length ? [badRowsMessage_(st.badRows)] : [],
   };
 }
 
@@ -316,6 +420,9 @@ function withLock_(fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('Có người khác đang ghi. Thử lại sau vài giây.');
   try {
+    setup_();
+    const p = pending_();
+    if (p) finishSettle_(p);
     return fn();
   } finally {
     lock.releaseLock();
