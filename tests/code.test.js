@@ -444,3 +444,23 @@ test('names that would recreate the old headers are refused', () => {
   assert.equal(app.addItem(item(0, 300, [false, true, true])).items[0].ex[1], true);
   assert.deepEqual(d.names, ['Người 1 không', 'B', 'C']);
 });
+
+const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
+
+test('settling checks the numbers shown, so a rounding step changed in the sheet is caught', () => {
+  const d = addSample();
+  sheets['Cài đặt'].rows[3][1] = 100; // someone edits B4 by hand; the version does not change
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
+  const fresh = app.getData();
+  assert.equal(fresh.items.length, 3); // nothing was settled
+  assert.equal(fresh.history.length, 0);
+  const s = app.settle(fresh.version, shownOf(fresh));
+  assert.equal(s.items.length, 0);
+  assert.deepEqual(s.carry, fresh.result.newCarry);
+});
+
+test('settling also catches an amount edited by hand in the sheet', () => {
+  const d = addSample();
+  sheets['Khoản mua'].rows[1][4] = 9999;
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
+});

@@ -33,8 +33,11 @@ test('every value put into the page goes through esc()', () => {
 });
 
 test('settling sends the version seen when the confirm box opened, not a reloaded one', () => {
-  assert.match(script, /settleVersion = D\.version;\s*\$\('confirm'\)\.hidden = false;/);
-  assert.match(script, /run\('settle', \[settleVersion\]/);
+  assert.match(
+    script,
+    /settleVersion = D\.version;\s*settleShown = \{ step: D\.step, transfers: D\.result\.transfers, newCarry: D\.result\.newCarry \};\s*\$\('confirm'\)\.hidden = false;/,
+  );
+  assert.match(script, /run\('settle', \[settleVersion, settleShown\]/);
   assert.match(script, /!\$\('confirm'\)\.hidden && D\.version !== settleVersion/);
 });
 
