@@ -547,6 +547,8 @@
           (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
         );
       const yen = (n) => '¥' + Number(n).toLocaleString('en-US');
+      // Ô số tiền không hợp lệ (sửa tay) đến trang thành null: hiện ? thay vì ¥0.
+      const amt = (n) => (typeof n === 'number' ? yen(n) : '?');
       function fmt6(u, sign) {
         const neg = u < 0,
           a = Math.abs(u),
@@ -668,7 +670,7 @@
                       : `<button data-del="${esc(it.id)}" aria-label="Xoá khoản ${esc(it.w)}">✕</button>`;
                   return `<div class="grid item${err ? ' has-err' : ''}"><div class="c-w"><div class="t">${esc(it.w)}</div>
       <div class="m">${esc(it.date)}</div>${err ? `<div class="err">${esc(err)}</div>` : ''}</div>
-      <div class="c-p" title="Người trả">${esc(nm(it.p) ?? '?')}</div><div class="c-a num">${yen(it.a)}</div>
+      <div class="c-p" title="Người trả">${esc(nm(it.p) ?? '?')}</div><div class="c-a num">${amt(it.a)}</div>
       <div class="c-u chips">${chips}</div><div class="c-x">${del}</div></div>`;
                 })
                 .join('')
@@ -722,7 +724,7 @@
             const who = err
               ? `<span>${esc(it.w)}</span>`
               : `<span>${esc(nm(it.p))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(to))}</span>`;
-            return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${yen(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
+            return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${amt(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
           })
           .join('');
         // detail
