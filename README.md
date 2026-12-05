@@ -72,7 +72,10 @@ CI runs the same checks on every pull request and every push to `main`, and Code
 
 - Don't edit the remainders, the data version or the pending-settlement cell in the "Cài đặt" sheet by hand while the app is in use.
 - Add purchases through the app. A row typed into "Khoản mua" by hand has no ID, so the app shows a warning and won't settle until it is removed.
-- Record transfers through the app too. A `pay:` row edited by hand so that it no longer matches its ID, or a copied row, is shown as an error and blocks settling until it is deleted.
+- Record transfers through the app too. A `pay:` row edited by hand so that it no longer matches its ID is shown as an error and blocks settling until it is deleted.
+- A copied row has the same ID as its original, so both are shown as errors. The app can't tell which one is real and won't delete either: delete the extra row in the "Khoản mua" sheet.
+- Payer and amount cells must hold numbers. A cell edited to text, a date or a checkbox value is shown as an error on that row.
+- Settling needs every transfer recorded, so the period stays open until everyone has paid. A period holds up to roughly 300 purchases; after that the app asks to record the transfers and settle before adding more.
 - Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Recorded transfers are in the same list with the same fields: their `id` starts with `pay:`, `p` is the sender, `a` the amount and the receiver is the only person in `ex` marked `false`. Leave them out when adding up spending. Google Sheets' own version history (File → Version history) records every change as well.
 - Keep the web app URL, the spreadsheet ID and any spending data out of this repository.
 
