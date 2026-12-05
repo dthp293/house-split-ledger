@@ -18,7 +18,8 @@ Don't open a public issue for a security problem.
 ## Known limits
 
 - Everyone with edit access is trusted equally: any of them can delete a purchase or change settings. Google Sheets' version history (File → Version history) shows who changed what.
-- Settling writes several cells in sequence. If Google stops the script in the middle, the history row (written first) still holds every settled purchase, so nothing is lost.
+- Settling changes several cells. Before changing anything it writes the whole plan into one cell of the "Cài đặt" sheet; if Google stops the script in the middle, the next time anyone opens or uses the app the remaining steps are finished, so purchases are never counted twice or lost.
+- If a sheet named "Khoản mua", "Cài đặt" or "Lịch sử chốt" already exists with a different layout, the app stops with an error instead of reading it.
 
 ## Supply chain
 
