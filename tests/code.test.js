@@ -654,13 +654,107 @@ test('a transfer row edited by hand, or copied, is an error that blocks settling
   const g = app.getData();
   assert.equal(g.result.ok, false);
   assert.match(Object.values(g.result.errors)[0], /trùng/);
-  // Undo on the copy removes one row only; the real transfer stays and settling works again.
+  // The app can't tell which copy is real, so it refuses to delete either; the extra row is removed in the sheet.
   const copyId = rows[rows.length - 1][0];
-  const after = app.deleteItem(copyId);
-  assert.equal(rows.filter((r) => r[0] === copyId).length, 1);
+  assert.throws(() => app.deleteItem(copyId), /nhiều dòng/);
+  assert.equal(rows.filter((r) => r[0] === copyId).length, 2);
+  rows.pop();
+  const after = app.getData();
   assert.equal(after.result.ok, true);
   assert.equal(after.result.transfers.length, 0);
   app.settle(after.version, shownOf(after));
+});
+
+test('a copied row edited above the original is never deleted in place of it', () => {
+  const d = app.addItem(item(0, 3000, undefined, 'Gạo'));
+  const rows = sheets['Khoản mua'].rows;
+  const copy = rows[1].slice();
+  copy[2] = 'Thịt';
+  copy[3] = 2;
+  copy[4] = 900;
+  rows.splice(1, 0, copy); // pasted above the original
+  for (const id of [copy[0], rows[2][0]]) assert.throws(() => app.deleteItem(id), /nhiều dòng/);
+  assert.deepEqual(
+    rows.slice(1).map((r) => r[4]),
+    [900, 3000],
+  );
+  assert.equal(app.getData().version, d.version);
+});
+
+test('settling deletes the right rows even if someone inserts a row in the sheet meanwhile', () => {
+  addSample();
+  const s = sheets['Khoản mua'];
+  const del = s.deleteRow.bind(s);
+  let once = true;
+  s.deleteRow = (i) => {
+    del(i);
+    if (once) {
+      once = false;
+      s.rows.splice(1, 0, ['typed-in', '2026-12-02', 'Gõ tay', 1, 500, true, true, true]); // inserted above
+    }
+  };
+  settleAll(app.getData());
+  assert.deepEqual(
+    s.rows.slice(1).map((r) => r[0]),
+    ['typed-in'],
+  );
+  const g = app.getData();
+  assert.equal(g.history.length, 1);
+  assert.equal(g.history[0].n, 3);
+});
+
+test('amounts and people are taken only from digits, never from loose number formats or empty values', () => {
+  for (const a of ['1e3', '0x1F', '0b11', '5.', ' ', '']) assert.throws(() => app.addItem(item(0, a)), String(a));
+  for (const p of [null, '', false, '1.0']) assert.throws(() => app.addItem(item(p, 100)), String(p));
+  const d = app.addItem(item(0, '1,200'));
+  assert.equal(d.items[0].a, 1200);
+  for (const bad of [
+    { from: null, to: 1, amt: 5 },
+    { from: '', to: 1, amt: 5 },
+    { from: 0, to: false, amt: 5 },
+    { from: 0, to: 1, amt: '0x1F' },
+  ]) {
+    assert.throws(() => pay(d, bad.from, bad.to, bad.amt), JSON.stringify(bad));
+  }
+});
+
+test('payer and amount cells edited by hand to something other than a number are errors', () => {
+  for (const edit of [(r) => (r[4] = true), (r) => (r[4] = '1e2'), (r) => (r[3] = true), (r) => (r[3] = '')]) {
+    beforeEachReset();
+    app.addItem(item(0, 300));
+    edit(sheets['Khoản mua'].rows[1]);
+    const g = app.getData();
+    assert.equal(g.result.ok, false);
+    assert.equal(Object.keys(g.result.errors).length, 1);
+  }
+});
+
+test('remainders edited by hand to huge numbers are refused instead of losing precision', () => {
+  app.getData();
+  const st = sheets['Cài đặt'].rows;
+  st[4][1] = 1e17;
+  st[5][1] = -1e17;
+  assert.throws(() => app.getData(), /Phần lẻ/);
+  st[4][1] = 599;
+  st[5][1] = -599;
+  assert.equal(app.getData().carry[0], 599);
+});
+
+test('a page loaded while someone settles is read again inside the lock', () => {
+  addSample();
+  const read = ctx.read_;
+  let first = true;
+  ctx.read_ = () => {
+    const st = read();
+    if (first) {
+      first = false;
+      sheets['Cài đặt'].rows[7][1] = st.version + 1; // a settle finished between the two reads
+    }
+    return st;
+  };
+  const g = app.getData();
+  ctx.read_ = read;
+  assert.equal(g.version, ctx.read_().version);
 });
 
 test('older code reading transfer rows as purchases gets the same balances', () => {

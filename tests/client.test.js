@@ -91,3 +91,7 @@ test('a failed transfer record closes the form, so a retry starts from fresh num
 test('reloads after a failed write go through run(), never alongside another load', () => {
   assert.doesNotMatch(script, /call\('getData'\)/);
 });
+
+test('rows whose ID is on several lines get no delete button', () => {
+  assert.equal((script.match(/const del = dup\(it\)\s*\? ''/g) || []).length, 2);
+});
