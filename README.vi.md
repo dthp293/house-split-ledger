@@ -11,9 +11,9 @@ Repo này chỉ chứa code, không bao giờ chứa dữ liệu chi tiêu của
 
 ## Cách chia tiền
 
-- Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người cùng dùng; đánh dấu người nào không dùng món đó.
+- Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người đều được đánh dấu; bỏ đánh dấu người nào không dùng món đó. Trong sheet đây là các cột ô đánh dấu mang tên từng người ("An dùng" = An có dùng).
 - Mọi số tiền được tính bằng số nguyên theo đơn vị ⅙ yên, nên phần như ⅓ hay ⅔ yên được giữ chính xác, không có sai số làm tròn.
-- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, chọn trong Cài đặt). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn.
+- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, đặt ở ô B4 trang "Cài đặt" trong sheet). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn.
 - Với 3 người, mỗi lần chốt cần tối đa 2 lệnh chuyển.
 - Sau khi mọi người đã chuyển tiền, bấm **Chốt sổ**: các khoản mua được chuyển vào trang "Lịch sử chốt" kèm đầy đủ chi tiết, và phần lẻ được giữ lại.
 
@@ -45,6 +45,8 @@ Script chỉ xin quyền với chính bảng tính chứa nó (dòng `@OnlyCurre
 ### Cập nhật code
 
 Sau khi sửa code trong trình soạn thảo, chọn **Triển khai → Quản lý các lần triển khai → Chỉnh sửa (biểu tượng bút) → Phiên bản: Phiên bản mới → Triển khai**. URL giữ nguyên.
+
+Hãy triển khai phiên bản mới **trước** khi có ai mở app hoặc chạy hàm trong trình soạn thảo. Một số bản cập nhật sẽ chuyển đổi sheet ngay lần đầu code mới chạy. Ví dụ, sheet còn cột kiểu cũ "Người X không dùng" sẽ được đổi sang các cột mang tên từng người, đánh dấu người có dùng. Bản triển khai còn chạy code cũ sẽ đọc ngược sheet đã chuyển đổi.
 
 ## Phát triển
 
