@@ -11,3 +11,6 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    groups:
+      codeql-action:
+        patterns: ['github/codeql-action*']
