@@ -237,3 +237,101 @@ test('over many settle periods nobody drifts: carry always equals an exact ledge
     assert.ok(d.carry.every((c) => Math.abs(c) < 6 * d.step));
   }
 });
+
+function settleStoppingAfter(deletes) {
+  const d = addSample();
+  sheets['Khoản mua'].failDeleteAfter = deletes;
+  assert.throws(() => app.settle(d.version), /maximum execution time/);
+  sheets['Khoản mua'].failDeleteAfter = Infinity;
+  return d;
+}
+
+test('a settle stopped midway is finished by the next call, without double counting', () => {
+  settleStoppingAfter(1);
+  const d = app.getData();
+  assert.equal(d.items.length, 0);
+  assert.deepEqual(d.carry, [-4, 2, 2]);
+  assert.equal(d.history.length, 1);
+  assert.equal(JSON.parse(sheets['Lịch sử chốt'].rows[1][6]).length, 3);
+  assert.equal(sheets['Cài đặt'].rows[9][1], '');
+  assert.deepEqual(d.result.transfers, []);
+});
+
+test('a settle stopped before deleting anything is also finished, with one history row', () => {
+  settleStoppingAfter(0);
+  const d = app.addItem(item(0, 600)); // any later write finishes the settle first
+  assert.equal(d.history.length, 1);
+  assert.deepEqual(
+    d.items.map((i) => i.a),
+    [600],
+  );
+  assert.deepEqual(d.carry, [-4, 2, 2]);
+});
+
+test('a settle sent with the old version after an interrupted settle is refused', () => {
+  const before = settleStoppingAfter(1);
+  assert.throws(() => app.settle(before.version), /vừa có người thay đổi/);
+  assert.equal(app.getData().history.length, 1);
+});
+
+test('settling with no items but a carried remainder to pay is allowed', () => {
+  app.saveSettings({ names: ['A', 'B', 'C'], step: 10 });
+  const d = app.addItem(item(0, 25));
+  const s1 = app.settle(d.version);
+  assert.deepEqual(s1.carry, [-20, 10, 10]); // −¥3⅓, +¥1⅔, +¥1⅔ left under the ¥10 step
+  // With a ¥1 step the carried remainder alone now needs transfers.
+  const s2 = app.saveSettings({ names: ['A', 'B', 'C'], step: 1 });
+  assert.equal(s2.items.length, 0);
+  assert.deepEqual(s2.result.transfers, [
+    { from: 0, to: 1, amt: 2 },
+    { from: 0, to: 2, amt: 1 },
+  ]);
+  const s3 = app.settle(s2.version);
+  assert.equal(s3.history[0].n, 0);
+  assert.deepEqual(s3.carry, s2.result.newCarry);
+  assert.ok(s3.carry.every((c) => Math.abs(c) < 6));
+});
+
+test('a lock that cannot be taken stops the write with a clear message', () => {
+  app.getData();
+  ctx.LockService.getScriptLock = () => ({ tryLock: () => false, releaseLock() {} });
+  assert.throws(() => app.addItem(item(0, 100)), /Có người khác đang ghi/);
+});
+
+test('a hand-typed row without an ID is reported and blocks settling', () => {
+  const d = addSample();
+  sheets['Khoản mua'].rows.push(['', '2026-12-02', 'Gõ tay', 1, 500, false, false, false]);
+  const g = app.getData();
+  assert.equal(g.warnings.length, 1);
+  assert.match(g.warnings[0], /dòng 5/);
+  assert.equal(g.result.ok, false);
+  assert.throws(() => app.settle(d.version), /thiếu ID/);
+});
+
+test('an item id such as __proto__ cannot hide its error', () => {
+  addSample();
+  sheets['Khoản mua'].rows.push(['__proto__', '2026-12-02', 'Lạ', 9, 500, false, false, false]);
+  const g = app.getData();
+  assert.equal(g.result.ok, false);
+});
+
+test('sheets that already exist with another layout are rejected, not misread', () => {
+  sheets['Khoản mua'] = new FakeSheet('Khoản mua');
+  sheets['Khoản mua'].rows.push(['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥)']);
+  assert.throws(() => app.getData(), /Khoản mua.*không đúng cấu trúc/);
+});
+
+test('a history sheet from before the settle id column gets the new header', () => {
+  sheets['Lịch sử chốt'] = new FakeSheet('Lịch sử chốt');
+  sheets['Lịch sử chốt'].rows.push([
+    'Thời điểm chốt',
+    'Số khoản',
+    'Tổng chi (¥)',
+    'Lệnh chuyển',
+    'Phần lẻ trước (⅙ ¥)',
+    'Phần lẻ sau (⅙ ¥)',
+    'Các khoản đã chốt (JSON)',
+  ]);
+  app.getData();
+  assert.equal(sheets['Lịch sử chốt'].rows[0][7], 'Mã lần chốt');
+});
