@@ -526,7 +526,8 @@
       let D = null,
         busy = false,
         pendingDelete = null,
-        settleVersion = null;
+        settleVersion = null,
+        settleShown = null;
       const nm = (i) => D.names[i];
 
       async function run(fn, args, msgEl) {
@@ -725,6 +726,7 @@
           return;
         }
         settleVersion = D.version;
+        settleShown = { step: D.step, transfers: D.result.transfers, newCarry: D.result.newCarry };
         $('confirm').hidden = false;
       };
       $('confirm-no').onclick = () => {
@@ -732,7 +734,7 @@
       };
       $('confirm-yes').onclick = async () => {
         $('confirm-yes').disabled = true;
-        const ok = await run('settle', [settleVersion], $('settle-msg'));
+        const ok = await run('settle', [settleVersion, settleShown], $('settle-msg'));
         $('confirm-yes').disabled = false;
         $('confirm').hidden = true;
         if (ok) $('settle-msg').textContent = 'Đã chốt sổ. Phần lẻ được giữ lại cho lần sau.';
