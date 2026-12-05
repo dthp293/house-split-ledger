@@ -8,16 +8,10 @@
 const SHEET_ITEMS = 'Khoản mua';
 const SHEET_SETTINGS = 'Cài đặt';
 const SHEET_HISTORY = 'Lịch sử chốt';
-const ITEM_HEADERS = [
-  'ID',
-  'Ngày',
-  'Món / nơi mua',
-  'Ai trả (người số)',
-  'Số tiền (¥)',
-  'Người 1 không dùng',
-  'Người 2 không dùng',
-  'Người 3 không dùng',
-];
+const ITEM_HEADERS = ['ID', 'Ngày', 'Món / nơi mua', 'Ai trả (người số)', 'Số tiền (¥)'];
+// Cột F–H: ô đánh dấu "<tên> dùng" (đánh dấu = người đó dùng chung món). Tiêu đề lấy tên ở trang Cài đặt.
+// Sheet tạo trước đây có tiêu đề cũ "Người X không dùng" (đánh dấu = không dùng): app tự đổi sang kiểu mới.
+const OLD_USE_HEADERS = ['Người 1 không dùng', 'Người 2 không dùng', 'Người 3 không dùng'];
 const HISTORY_HEADERS = [
   'Thời điểm chốt',
   'Số khoản',
@@ -54,8 +48,8 @@ function doGet() {
 
 function getData() {
   setup_();
-  // Một lần chốt trước bị dừng giữa chừng: hoàn tất nó trước khi trả dữ liệu.
-  if (pending_()) return withLock_(() => pack_(read_()));
+  // Một lần chốt trước bị dừng giữa chừng, hoặc sheet còn cột kiểu cũ: xử lý xong rồi mới trả dữ liệu.
+  if (pending_() || needsMigration_()) return withLock_(() => pack_(read_()));
   return pack_(read_());
 }
 
@@ -69,10 +63,11 @@ function addItem(input) {
       txt_(it.w),
       it.p + 1,
       it.a,
-      it.ex[0],
-      it.ex[1],
-      it.ex[2],
+      !it.ex[0],
+      !it.ex[1],
+      !it.ex[2],
     ]);
+    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -91,11 +86,15 @@ function saveSettings(input) {
   return withLock_(() => {
     const st = read_();
     const names = [0, 1, 2].map((i) => cleanText_(input && input.names && input.names[i], 30, 'Tên người ' + (i + 1)));
-    const step = Number(input && input.step);
+    // Trang web chỉ đổi tên; bước làm tròn sửa ở trang Cài đặt trong sheet (ô B4), không gửi thì giữ nguyên.
+    const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
     sheet_(SHEET_SETTINGS)
       .getRange(1, 2, 4, 1)
       .setValues([[txt_(names[0])], [txt_(names[1])], [txt_(names[2])], [step]]);
+    sheet_(SHEET_ITEMS)
+      .getRange(1, 6, 1, 3)
+      .setValues([useHeaders_(names)]);
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -250,7 +249,7 @@ function setup_() {
   const items = ss.getSheetByName(SHEET_ITEMS);
   if (!items) {
     const s = ss.insertSheet(SHEET_ITEMS);
-    s.getRange(1, 1, 1, ITEM_HEADERS.length).setValues([ITEM_HEADERS]);
+    s.getRange(1, 1, 1, ITEM_HEADERS.length + 3).setValues([ITEM_HEADERS.concat(useHeaders_(names_()))]);
     s.setFrozenRows(1);
   } else {
     checkHeaders_(items, ITEM_HEADERS, false);
@@ -302,8 +301,10 @@ function read_() {
   // Dòng gõ tay không có ID thì app không xoá được khi chốt: báo ra thay vì lặng lẽ bỏ qua.
   const badRows = [];
   all.forEach((r, i) => {
-    if (r[0] === '' && r.slice(1).some((v) => v !== '' && v !== false)) badRows.push(i + 2);
+    if (r[0] === '' && r.slice(1, 5).some((v) => v !== '')) badRows.push(i + 2);
   });
+  // Cột F–H là "có dùng"; sheet chưa đổi kiểu thì vẫn là "không dùng".
+  const old = needsMigration_();
   const items = all
     .filter((r) => r[0] !== '')
     .map((r) => ({
@@ -312,7 +313,7 @@ function read_() {
       w: String(r[2]),
       p: Number(r[3]) - 1,
       a: Number(r[4]),
-      ex: [r[5] === true, r[6] === true, r[7] === true],
+      ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
     }));
   const history = rows_(SHEET_HISTORY, 6)
     .slice(-20)
@@ -353,6 +354,45 @@ function deleteRowsById_(ids) {
     }
   }
   return removed;
+}
+
+function names_() {
+  return sheet_(SHEET_SETTINGS)
+    .getRange(1, 2, 3, 1)
+    .getValues()
+    .map((r, i) => String(r[0] || 'Người ' + (i + 1)));
+}
+
+function useHeaders_(names) {
+  return names.map((n) => txt_(n + ' dùng'));
+}
+
+// Ô đánh dấu chỉ cho các dòng có dữ liệu: đặt cho cả cột sẽ điền FALSE xuống tận cuối sheet.
+function checkboxes_(row, count) {
+  if (count < 1) return;
+  sheet_(SHEET_ITEMS)
+    .getRange(row, 6, count, 3)
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+}
+
+function needsMigration_() {
+  return sheet_(SHEET_ITEMS).getRange(1, 6).getValue() === OLD_USE_HEADERS[0];
+}
+
+// Đổi cột F–H từ "không dùng" sang "dùng": đảo giá trị trước, đổi tiêu đề sau cùng,
+// nên ai đọc giữa chừng vẫn thấy tiêu đề cũ và chờ khoá. Dòng trống để nguyên.
+function migrateUseColumns_() {
+  const s = sheet_(SHEET_ITEMS);
+  const rows = rows_(SHEET_ITEMS, 8);
+  if (rows.length) {
+    s.getRange(2, 6, rows.length, 3).setValues(
+      rows.map((r) =>
+        r.slice(0, 5).some((v) => v !== '') ? [r[5] !== true, r[6] !== true, r[7] !== true] : [r[5], r[6], r[7]],
+      ),
+    );
+    checkboxes_(2, rows.length);
+  }
+  s.getRange(1, 6, 1, 3).setValues([useHeaders_(names_())]);
 }
 
 function setVersion_(v) {
@@ -423,6 +463,7 @@ function withLock_(fn) {
     setup_();
     const p = pending_();
     if (p) finishSettle_(p);
+    if (needsMigration_()) migrateUseColumns_();
     return fn();
   } finally {
     lock.releaseLock();
