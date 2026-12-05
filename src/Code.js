@@ -345,6 +345,7 @@ function deleteRowsById_(ids) {
   const s = sheet_(SHEET_ITEMS);
   const set = new Set(ids);
   const col = rows_(SHEET_ITEMS, 1);
+  keepSpareRows_(s, col.filter((r) => set.has(String(r[0]))).length);
   let removed = 0;
   for (let i = col.length - 1; i >= 0; i--) {
     if (set.has(String(col[i][0]))) {
@@ -353,6 +354,18 @@ function deleteRowsById_(ids) {
     }
   }
   return removed;
+}
+
+// Mỗi lần xoá, lưới của sheet mất hẳn một dòng. Sheets không cho xoá dòng không đóng băng cuối cùng,
+// nên sau rất nhiều lần xoá, một lần chốt có thể lỗi mãi ở bước xoá. Thêm dòng trống ở cuối trước khi sắp hết.
+const SPARE_ROWS = 100;
+function keepSpareRows_(s, toDelete) {
+  const max = s.getMaxRows();
+  if (max - toDelete >= s.getFrozenRows() + SPARE_ROWS) return;
+  const add = toDelete + SPARE_ROWS;
+  s.insertRowsAfter(max, add);
+  // Dòng mới chép định dạng của dòng trên; bỏ ô đánh dấu (nếu có) để dòng trống thật sự trống.
+  s.getRange(max + 1, 1, add, s.getMaxColumns()).clearDataValidations();
 }
 
 function setVersion_(v) {
