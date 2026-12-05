@@ -13,7 +13,7 @@ Don't open a public issue for a security problem.
 - **Server-side checks.** Every write is validated on the server: amounts must be positive whole yen, names and item text have length limits, and the rounding step must be 1, 10 or 100.
 - **No formula injection.** All text is written to the sheet as plain text, so input such as `=IMPORTXML(...)` is never run as a formula.
 - **No HTML injection.** The page escapes every value that comes from the sheet before showing it.
-- **Safe concurrent use.** Writes take a script lock, and settling is refused if anyone changed the data through the app after the page last loaded. Edits made directly in the sheet don't change the data version, so the app can't detect them.
+- **Safe concurrent use.** Writes take a script lock, and settling is refused if anyone changed the data through the app after the page last loaded. Edits made directly in the sheet (such as the rounding step in B4) don't change the data version, so settling also compares the rounding step, transfers and remainders shown in the confirm box with a fresh calculation and refuses if they differ.
 
 ## Known limits
 
