@@ -25,3 +25,4 @@ Don't open a public issue for a security problem.
 - The deployed app has no third-party code. npm packages are used only for linting and tests in CI.
 - Dev dependencies are pinned to exact versions, GitHub Actions are pinned to commit SHAs, and Dependabot proposes updates monthly.
 - CodeQL scans the code on every push, every pull request and once a week.
+- **Deployment is manual on purpose.** The code is pasted into the Apps Script editor by hand after reviewing the diff. No Google token or clasp credential is stored in GitHub, and no workflow connects to Google. Don't add automated deployment: a leaked token could change the script and read or delete everyone's data.
