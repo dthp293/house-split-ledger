@@ -46,7 +46,10 @@ test('every value put into the page goes through esc()', () => {
     'nm(it.p)',
     'nm(to)',
   ]) {
-    const raw = new RegExp('\\$\\{' + field.replace('.', '\\.') + '\\}');
+    // Escape every regex character in the field (dots and brackets), and check the pattern really matches
+    // the raw form, so a broken pattern can never pass by matching nothing.
+    const raw = new RegExp('\\$\\{' + field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\}');
+    assert.equal(raw.test('${' + field + '}'), true, 'pattern for ' + field + ' matches its raw form');
     assert.equal(raw.test(script), false, field + ' is inserted without esc()');
   }
 });
@@ -114,4 +117,27 @@ test('an invalid amount cell is shown as ? rather than ¥0', () => {
 test('the settle confirm box lists every recorded transfer', () => {
   assert.match(script, /\$\('confirm-text'\)\.textContent = paid\.length/);
   assert.match(script, /Các lần chuyển đã ghi: \$\{paid\.join\('; '\)\}/);
+});
+
+test('names being typed in settings are kept when the page reloads, until they are saved', () => {
+  assert.match(script, /\$\('s-n' \+ i\)\.addEventListener\('input', \(\) => \{\s*namesDirty = true;/);
+  assert.match(script, /if \(!namesDirty && document\.activeElement !== el\) el\.value = D\.names\[i\];/);
+  assert.match(script, /if \(ok\) \{\s*namesDirty = false;/);
+});
+
+test('a failed delete or undo reloads the data and keeps the error in view', () => {
+  assert.match(
+    script,
+    /if \(!\(await run\('deleteItem', \[id\], \$\('top-err'\)\)\)\) \{[\s\S]*?await run\('getData', \[\], \$\('top-err'\)\);[\s\S]*?\$\('top-err'\)\.hidden = false;\s*\$\('top-err'\)\.scrollIntoView/,
+  );
+});
+
+test('a successful write clears old errors and messages; a reload on returning to the tab keeps them', () => {
+  assert.match(
+    script,
+    /if \(fn !== 'getData'\) \{[\s\S]*?\$\('top-err'\)\.hidden = true;\s*\$\('pay-msg'\)\.textContent = '';\s*\$\('settle-msg'\)\.textContent = '';/,
+  );
+  assert.match(script, /if \(auto !== true\) \$\('top-err'\)\.hidden = true;/);
+  assert.match(script, /visibilityState === 'visible' && D && !busy\) load\(true\)/);
+  assert.match(script, /\$\('reload'\)\.onclick = \(\) => load\(\);/);
 });

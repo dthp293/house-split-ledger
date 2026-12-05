@@ -577,7 +577,8 @@
         settleShown = null,
         payVersion = null,
         payShown = null,
-        paySaving = false;
+        paySaving = false,
+        namesDirty = false;
       const nm = (i) => D.names[i];
 
       async function run(fn, args, msgEl) {
@@ -593,6 +594,12 @@
         document.body.style.cursor = 'progress';
         try {
           D = await call(fn, ...args);
+          if (fn !== 'getData') {
+            // Ghi thành công: lỗi và thông báo cũ không còn đúng nữa. Nơi gọi tự hiện thông báo mới sau đó.
+            $('top-err').hidden = true;
+            $('pay-msg').textContent = '';
+            $('settle-msg').textContent = '';
+          }
           render();
           return true;
         } catch (e) {
@@ -604,8 +611,11 @@
           document.body.style.cursor = '';
         }
       }
-      async function load() {
-        $('top-err').hidden = true;
+      // auto: tải lại khi quay lại tab. Giữ lỗi đang hiện để người dùng kịp đọc.
+      async function load(auto) {
+        // Đang có lần tải hoặc ghi khác: lần đó sẽ vẽ lại trang, không ẩn chữ "Đang tải" ở đây.
+        if (busy) return;
+        if (auto !== true) $('top-err').hidden = true;
         const ok = await run('getData', [], $('top-err'));
         $('loading').hidden = true;
         if (ok) $('app').hidden = false;
@@ -745,10 +755,10 @@
               )
               .join('')
           : '<p class="note">Chưa chốt sổ lần nào.</p>';
-        // settings (do not overwrite while typing)
+        // settings: không ghi đè tên đang gõ dở (kể cả ô đã rời khỏi) cho tới khi lưu xong
         [0, 1, 2].forEach((i) => {
           const el = $('s-n' + i);
-          if (document.activeElement !== el) el.value = D.names[i];
+          if (!namesDirty && document.activeElement !== el) el.value = D.names[i];
         });
       }
 
@@ -802,7 +812,14 @@
         } else if (b.dataset.delYes) {
           const id = b.dataset.delYes;
           pendingDelete = null;
-          await run('deleteItem', [id], $('top-err'));
+          if (!(await run('deleteItem', [id], $('top-err')))) {
+            // Tải số mới (dòng có thể vừa bị chốt hoặc xoá ở trang khác), giữ lỗi và đưa lên cho người bấm thấy.
+            const m = $('top-err').textContent;
+            await run('getData', [], $('top-err'));
+            $('top-err').textContent = m;
+            $('top-err').hidden = false;
+            $('top-err').scrollIntoView({ block: 'center' });
+          }
         }
       }
       $('items').addEventListener('click', onDeleteClick);
@@ -876,7 +893,7 @@
         $('p-submit').disabled = false;
         if (ok) {
           $('pay-form').hidden = true;
-          $('pay-msg').textContent = `Đã ghi: ${nm(from)} → ${nm(to)} ${yen(+raw)}.`;
+          $('pay-msg').textContent = 'Đã ghi: ' + nm(from) + ' → ' + nm(to) + ' ' + yen(+raw) + '.';
         } else {
           // Đóng form và tải số mới: số trong form (kể cả số đã hiện lúc mở) có thể đã cũ, kể cả khi
           // phiên bản dữ liệu không đổi (ví dụ ai đó sửa B4 trong sheet). Bấm Đã chuyển lại để mở form với số mới.
@@ -941,11 +958,21 @@
           return;
         }
         const ok = await run('saveSettings', [{ names }], $('s-msg'));
-        if (ok) $('s-msg').textContent = 'Đã lưu.';
+        if (ok) {
+          namesDirty = false;
+          [0, 1, 2].forEach((i) => ($('s-n' + i).value = D.names[i]));
+          $('s-msg').textContent = 'Đã lưu.';
+        }
       };
-      $('reload').onclick = load;
+      [0, 1, 2].forEach((i) =>
+        $('s-n' + i).addEventListener('input', () => {
+          namesDirty = true;
+          $('s-msg').textContent = '';
+        }),
+      );
+      $('reload').onclick = () => load();
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && D && !busy) load();
+        if (document.visibilityState === 'visible' && D && !busy) load(true);
       });
       load();
     </script>
