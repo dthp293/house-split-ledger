@@ -293,6 +293,26 @@
         margin-left: auto;
         font-weight: 600;
       }
+      .tx.paid {
+        font-size: 14px;
+        flex-wrap: wrap;
+      }
+      .tx.paid .err {
+        flex-basis: 100%;
+      }
+      .pay-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .pay-row select,
+      .pay-row input[type='date'] {
+        width: auto;
+      }
+      .pay-row input[type='text'] {
+        width: 9em;
+      }
       .note {
         font-size: 13px;
         color: var(--muted);
@@ -452,18 +472,46 @@
             <div class="lbl">Cần chuyển</div>
             <div id="tx"></div>
             <p id="tx-note" class="note"></p>
+            <form id="pay-form" class="confirm" novalidate hidden aria-label="Ghi đã chuyển">
+              <div class="pay-row">
+                <select id="p-from" aria-label="Người chuyển"></select
+                ><span aria-label="chuyển cho">→</span
+                ><select id="p-to" aria-label="Người nhận"></select>
+                <input
+                  type="text"
+                  id="p-amt"
+                  inputmode="numeric"
+                  placeholder="Số tiền"
+                  aria-label="Số tiền đã chuyển"
+                />
+                <input type="date" id="p-date" aria-label="Ngày chuyển" />
+              </div>
+              <p class="note">Chuyển số khác thì sửa cho đúng số thật.</p>
+              <p id="p-warn" class="note"></p>
+              <div class="actions">
+                <button type="submit" class="primary" id="p-submit">Ghi đã chuyển</button
+                ><button type="button" id="p-cancel">Huỷ</button><span id="p-msg" class="err"></span>
+              </div>
+            </form>
+            <div class="actions">
+              <button type="button" id="pay-other">Ghi một lần chuyển khác…</button
+              ><span id="pay-msg" class="note"></span>
+            </div>
+          </div>
+          <div id="paid-box" hidden>
+            <div class="lbl">Đã chuyển kỳ này</div>
+            <div id="paid"></div>
           </div>
           <div class="actions">
             <button id="settle" class="primary">Chốt sổ</button><span id="settle-msg" class="note"></span>
           </div>
           <div id="confirm" class="confirm" hidden>
             <div>
-              Mọi người đã chuyển xong theo danh sách trên? Khi chốt, các khoản mua được chuyển vào lịch sử và phần lẻ
-              của từng người được giữ lại để tính tiếp lần sau.
+              Mọi lần chuyển đã được ghi. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của
+              từng người được giữ lại cho lần sau.
             </div>
             <div class="actions">
-              <button id="confirm-yes" class="primary">Đã chuyển xong, chốt sổ</button
-              ><button id="confirm-no">Huỷ</button>
+              <button id="confirm-yes" class="primary">Chốt sổ</button><button id="confirm-no">Huỷ</button>
             </div>
           </div>
           <details>
@@ -527,7 +575,10 @@
         busy = false,
         pendingDelete = null,
         settleVersion = null,
-        settleShown = null;
+        settleShown = null,
+        payVersion = null,
+        payShown = null,
+        paySaving = false;
       const nm = (i) => D.names[i];
 
       async function run(fn, args, msgEl) {
@@ -581,12 +632,26 @@
           $('confirm').hidden = true;
           $('settle-msg').textContent = 'Dữ liệu vừa thay đổi. Xem lại số mới rồi bấm Chốt sổ lại.';
         }
+        // Cùng cách với form ghi đã chuyển: số tiền đổi thì đóng form, bắt xem lại.
+        if (!$('pay-form').hidden && !paySaving && D.version !== payVersion) {
+          $('pay-form').hidden = true;
+          $('pay-msg').textContent = 'Dữ liệu vừa thay đổi. Xem lại số mới rồi bấm Đã chuyển lại.';
+        }
+        // Dòng "pay" là một lần chuyển tiền đã ghi, không phải khoản mua.
+        const buys = D.items.filter((it) => !it.pay),
+          pays = D.items.filter((it) => it.pay);
+        ['p-from', 'p-to'].forEach((id) => {
+          const el = $(id),
+            v = el.value;
+          el.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
+          if (v !== '') el.value = v;
+        });
         // items
         const warn = (D.warnings || []).map((w) => `<p class="err">${esc(w)}</p>`).join('');
         $('items').innerHTML =
           warn +
-          (D.items.length
-            ? D.items
+          (buys.length
+            ? buys
                 .map((it) => {
                   const chips = it.ex
                     .map(
@@ -601,14 +666,14 @@
                       : `<button data-del="${esc(it.id)}" aria-label="Xoá khoản ${esc(it.w)}">✕</button>`;
                   return `<div class="grid item${err ? ' has-err' : ''}"><div class="c-w"><div class="t">${esc(it.w)}</div>
       <div class="m">${esc(it.date)}</div>${err ? `<div class="err">${esc(err)}</div>` : ''}</div>
-      <div class="c-p">${esc(nm(it.p) ?? '?')} trả</div><div class="c-a num">${yen(it.a)}</div>
+      <div class="c-p" title="Người trả">${esc(nm(it.p) ?? '?')}</div><div class="c-a num">${yen(it.a)}</div>
       <div class="c-u chips">${chips}</div><div class="c-x">${del}</div></div>`;
                 })
                 .join('')
             : '<p class="note">Chưa có khoản nào. Thêm khoản mua đầu tiên ở dòng dưới.</p>');
         // people
         const totalCard = `<div class="person total"><div class="lbl">Tổng chi chưa chốt</div>
-    <div class="big num">${yen(R.total)}</div><div class="note">${D.items.length} khoản</div></div>`;
+    <div class="big num">${yen(R.total)}</div><div class="note">${buys.length} khoản</div></div>`;
         $('people').innerHTML =
           totalCard +
           [0, 1, 2]
@@ -617,6 +682,8 @@
               return `<div class="person"><div class="name">${esc(nm(i))}</div>
     <div class="row"><span>Đã trả</span><span class="num">${yen(R.paid[i])}</span></div>
     <div class="row"><span>Phần phải chịu</span><span class="num">${fmt6(R.owe[i])}</span></div>
+    ${R.sent && R.sent[i] ? `<div class="row"><span>Đã chuyển đi</span><span class="num">${yen(R.sent[i])}</span></div>` : ''}
+    ${R.got && R.got[i] ? `<div class="row"><span>Đã nhận</span><span class="num">${yen(R.got[i])}</span></div>` : ''}
     ${D.carry[i] ? `<div class="row"><span>Phần lẻ lần trước</span><span class="num">${fmt6(D.carry[i], true)}</span></div>` : ''}
     <div class="big num ${R.ok && r > 0 ? 'good' : R.ok && r < 0 ? 'bad' : ''}">${!R.ok ? '—' : r > 0 ? 'Được nhận ' + yen(r) : r < 0 ? 'Cần trả ' + yen(-r) : 'Không phải chuyển'}</div>
     ${R.ok && R.newCarry[i] ? `<div class="carry num">Ghi lại cho lần sau: ${fmt6(R.newCarry[i], true)}</div>` : ''}</div>`;
@@ -631,14 +698,30 @@
           $('tx').innerHTML =
             R.transfers
               .map(
-                (t) =>
-                  `<div class="tx"><span>${esc(nm(t.from))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span></div>`,
+                (t, k) =>
+                  `<div class="tx"><span>${esc(nm(t.from))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span><button data-pay="${k}">Đã chuyển</button></div>`,
               )
               .join('') || '<p class="note">Chưa ai cần chuyển tiền.</p>';
           $('tx-note').textContent = R.newCarry.some(Boolean)
             ? `Phần lẻ dưới ${unit} không chuyển. Đã ghi lại ở từng người, lần sau tính tiếp cho tròn số.`
             : '';
         }
+        // pays
+        $('paid-box').hidden = !pays.length;
+        $('paid').innerHTML = pays
+          .map((it) => {
+            const err = R.errors[it.id],
+              to = it.ex.indexOf(false);
+            const del =
+              pendingDelete === it.id
+                ? `<button data-del-yes="${esc(it.id)}">Xoá lần ghi này</button><button data-del-no>Huỷ</button>`
+                : `<button data-del="${esc(it.id)}">Hoàn tác</button>`;
+            const who = err
+              ? `<span>${esc(it.w)}</span>`
+              : `<span>${esc(nm(it.p))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(to))}</span>`;
+            return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${yen(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
+          })
+          .join('');
         // detail
         $('detail').innerHTML = [0, 1, 2]
           .map(
@@ -700,7 +783,7 @@
           $('f-msg').textContent = '';
         }),
       );
-      $('items').addEventListener('click', async (e) => {
+      async function onDeleteClick(e) {
         const b = e.target.closest('button');
         if (!b) return;
         if (b.dataset.del) {
@@ -714,6 +797,86 @@
           pendingDelete = null;
           await run('deleteItem', [id], $('top-err'));
         }
+      }
+      $('items').addEventListener('click', onDeleteClick);
+      $('paid').addEventListener('click', onDeleteClick);
+      function openPay(from, to, amt) {
+        payVersion = D.version;
+        payShown = { step: D.step, transfers: D.result.transfers, newCarry: D.result.newCarry };
+        $('p-from').value = String(from);
+        $('p-to').value = String(to);
+        $('p-amt').value = amt ? String(amt) : '';
+        $('p-date').value = today();
+        $('p-msg').textContent = '';
+        $('pay-msg').textContent = '';
+        $('pay-form').hidden = false;
+        payWarn();
+        $('p-amt').focus();
+      }
+      // Chỉ nhắc, không chặn: người chuyển có thể đã chuyển số khác.
+      function payWarn() {
+        const from = +$('p-from').value,
+          to = +$('p-to').value,
+          raw = $('p-amt').value.replace(/[,\s¥]/g, ''),
+          t = (payShown ? payShown.transfers : []).find((x) => x.from === from && x.to === to),
+          w = [];
+        if (/^\d+$/.test(raw) && +raw > 0) {
+          if (D.step > 1 && +raw % D.step) w.push(`Số này không tròn đến ${yen(D.step)}.`);
+          if (t && +raw > t.amt) w.push(`Lớn hơn số cần chuyển (${yen(t.amt)}).`);
+        }
+        if (from !== to && !t) w.push('Lần chuyển này không có trong danh sách cần chuyển.');
+        $('p-warn').textContent = w.join(' ');
+      }
+      ['p-from', 'p-to', 'p-amt'].forEach((id) => $(id).addEventListener('input', payWarn));
+      $('tx').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-pay]');
+        if (!b) return;
+        const t = D.result.transfers[+b.dataset.pay];
+        if (t) openPay(t.from, t.to, t.amt);
+      });
+      $('pay-other').onclick = () => openPay(0, 1, 0);
+      $('p-cancel').onclick = () => {
+        $('pay-form').hidden = true;
+      };
+      $('pay-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const from = +$('p-from').value,
+          to = +$('p-to').value,
+          raw = $('p-amt').value.replace(/[,\s¥]/g, '');
+        $('p-msg').textContent = '';
+        if (from === to) {
+          $('p-msg').textContent = 'Người chuyển và người nhận phải khác nhau.';
+          return;
+        }
+        if (!/^\d+$/.test(raw) || +raw <= 0) {
+          $('p-msg').textContent = 'Số tiền phải là số nguyên dương, ví dụ 1200.';
+          $('p-amt').focus();
+          return;
+        }
+        paySaving = true;
+        $('p-submit').disabled = true;
+        const ok = await run(
+          'markPaid',
+          [payVersion, payShown, { from, to, amt: +raw, date: $('p-date').value }],
+          $('p-msg'),
+        );
+        paySaving = false;
+        $('p-submit').disabled = false;
+        if (ok) {
+          $('pay-form').hidden = true;
+          $('pay-msg').textContent = `Đã ghi: ${nm(from)} → ${nm(to)} ${yen(+raw)}.`;
+        } else {
+          // Tải lại số mới; nếu số đã đổi, form tự đóng và báo xem lại.
+          const m = $('p-msg').textContent;
+          try {
+            D = await call('getData');
+            render();
+          } catch {
+            // Giữ lỗi trên màn hình; nút Tải lại thử lại sau.
+          }
+          if ($('pay-form').hidden) $('pay-msg').textContent = m;
+          else $('p-msg').textContent = m;
+        }
       });
       $('settle').onclick = () => {
         $('settle-msg').textContent = '';
@@ -723,6 +886,11 @@
         }
         if (!D.items.length && !D.result.transfers.length) {
           $('settle-msg').textContent = 'Chưa có gì để chốt.';
+          return;
+        }
+        if (D.result.transfers.length) {
+          $('settle-msg').textContent =
+            `Còn ${D.result.transfers.length} lệnh chưa ghi đã chuyển. Bấm Đã chuyển ở từng lệnh rồi chốt.`;
           return;
         }
         settleVersion = D.version;
