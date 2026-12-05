@@ -89,6 +89,10 @@ function saveSettings(input) {
     // Trang web chỉ đổi tên; bước làm tròn sửa ở trang Cài đặt trong sheet (ô B4), không gửi thì giữ nguyên.
     const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
+    // Tiêu đề cột sẽ trùng tiêu đề kiểu cũ và bị đọc ngược.
+    if (names.every((n, i) => n + ' dùng' === OLD_USE_HEADERS[i])) {
+      throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
+    }
     sheet_(SHEET_SETTINGS)
       .getRange(1, 2, 4, 1)
       .setValues([[txt_(names[0])], [txt_(names[1])], [txt_(names[2])], [step]]);
@@ -376,23 +380,22 @@ function checkboxes_(row, count) {
 }
 
 function needsMigration_() {
-  return sheet_(SHEET_ITEMS).getRange(1, 6).getValue() === OLD_USE_HEADERS[0];
+  const h = sheet_(SHEET_ITEMS).getRange(1, 6, 1, 3).getValues()[0];
+  return OLD_USE_HEADERS.every((x, i) => h[i] === x);
 }
 
-// Đổi cột F–H từ "không dùng" sang "dùng": đảo giá trị trước, đổi tiêu đề sau cùng,
-// nên ai đọc giữa chừng vẫn thấy tiêu đề cũ và chờ khoá. Dòng trống để nguyên.
+// Đổi cột F–H từ "không dùng" sang "dùng". Tiêu đề và giá trị đã đảo được ghi trong một lệnh,
+// nên dừng giữa chừng không thể để lại giá trị đã đảo dưới tiêu đề cũ (lần sau sẽ đảo thêm lần nữa).
+// Ô đánh dấu được gắn trước: lỗi ở bước đó thì chưa có gì thay đổi. Dòng trống để nguyên.
 function migrateUseColumns_() {
-  const s = sheet_(SHEET_ITEMS);
   const rows = rows_(SHEET_ITEMS, 8);
-  if (rows.length) {
-    s.getRange(2, 6, rows.length, 3).setValues(
-      rows.map((r) =>
-        r.slice(0, 5).some((v) => v !== '') ? [r[5] !== true, r[6] !== true, r[7] !== true] : [r[5], r[6], r[7]],
-      ),
-    );
-    checkboxes_(2, rows.length);
-  }
-  s.getRange(1, 6, 1, 3).setValues([useHeaders_(names_())]);
+  checkboxes_(2, rows.length);
+  const flipped = rows.map((r) =>
+    r.slice(0, 5).some((v) => v !== '') ? [r[5] !== true, r[6] !== true, r[7] !== true] : [r[5], r[6], r[7]],
+  );
+  sheet_(SHEET_ITEMS)
+    .getRange(1, 6, rows.length + 1, 3)
+    .setValues([useHeaders_(names_())].concat(flipped));
 }
 
 function setVersion_(v) {
