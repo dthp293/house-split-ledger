@@ -778,3 +778,80 @@ test('adding purchases is refused once the period is too long to store in one hi
   const s = settleAll(d); // recording transfers and settling still work
   assert.equal(s.items.length, 0);
 });
+
+test('undoing a row that a settle already moved to history is refused, not silently ignored', () => {
+  const d = payAll(addSample());
+  const payId = d.items.find((it) => it.pay).id;
+  settleAll(app.getData());
+  assert.throws(() => app.deleteItem(payId), /không còn trong kỳ hiện tại/);
+  assert.equal(app.getData().history.length, 1);
+});
+
+test('a column inserted or deleted around the use columns stops the app instead of splitting wrongly', () => {
+  const shift = [
+    (r) => r.splice(5, 0, r === sheets['Khoản mua'].rows[0] ? 'Ghi chú' : ''), // inserted before F
+    (r) => r.splice(5, 1), // F deleted
+    (r) => r.splice(6, 0, r === sheets['Khoản mua'].rows[0] ? 'Ghi chú' : ''), // inserted inside F–H
+  ];
+  for (const edit of shift) {
+    beforeEachReset();
+    app.addItem(item(0, 3000));
+    sheets['Khoản mua'].rows.forEach(edit);
+    assert.throws(() => app.getData(), /Cột F–H/);
+  }
+});
+
+test('a renamed settings or purchases tab is not silently recreated once there is history', () => {
+  for (const name of ['Cài đặt', 'Khoản mua']) {
+    beforeEachReset();
+    settleAll(payAll(addSample()));
+    sheets[name + ' (cũ)'] = sheets[name];
+    delete sheets[name];
+    assert.throws(() => app.getData(), /đặt lại đúng tên/);
+    assert.equal(sheets[name], undefined);
+  }
+});
+
+test('blank remainder cells are refused instead of read as zero', () => {
+  settleAll(payAll(addSample()));
+  [4, 5, 6].forEach((i) => (sheets['Cài đặt'].rows[i][1] = ''));
+  assert.throws(() => app.getData(), /Phần lẻ sau/);
+});
+
+test('history stores the amounts the settle used, even if a row was edited while it was stopped', () => {
+  const d = payAll(addSample());
+  const hs = sheets['Lịch sử chốt'];
+  const append = hs.appendRow.bind(hs);
+  hs.appendRow = () => {
+    throw new Error('Exceeded maximum execution time');
+  };
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
+  hs.appendRow = append;
+  sheets['Khoản mua'].rows.find((r) => r[2] === 'Siêu thị')[4] = 9999; // edited by hand meanwhile
+  const g = app.getData();
+  assert.equal(g.history.length, 1);
+  const saved = JSON.parse(hs.rows[1][6]);
+  assert.equal(saved.find((it) => it.w === 'Siêu thị').a, 4280);
+  assert.equal(
+    saved.filter((it) => !it.id.startsWith('pay:')).reduce((t, it) => t + it.a, 0),
+    g.history[0].total,
+  );
+});
+
+test('a stopped settle whose history row is no longer last is not written twice', () => {
+  settleStoppingAfter(0); // history row written, nothing deleted yet
+  const hs = sheets['Lịch sử chốt'];
+  hs.rows.push(['2026-11-01 09:00', 1, 100, 'x', '[0,0,0]', '[0,0,0]', '[]', 'other']); // a row added below it
+  const g = app.getData();
+  assert.equal(hs.rows.length, 3);
+  assert.equal(g.items.length, 0);
+});
+
+test('the three names must be different', () => {
+  assert.throws(() => app.saveSettings({ names: ['An', 'an', 'Chi'] }), /khác nhau/);
+  assert.deepEqual(app.saveSettings({ names: ['An', 'Bình', 'Chi'] }).names, ['An', 'Bình', 'Chi']);
+});
+
+test('amounts sent as arrays or other non-text values are refused', () => {
+  for (const a of [[5], [1, 2], true, {}]) assert.throws(() => app.addItem(item(0, a)), JSON.stringify(a));
+});

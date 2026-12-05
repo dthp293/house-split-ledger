@@ -49,7 +49,7 @@ test('every value put into the page goes through esc()', () => {
 test('settling sends the version seen when the confirm box opened, not a reloaded one', () => {
   assert.match(
     script,
-    /settleVersion = D\.version;\s*settleShown = \{ step: D\.step, transfers: D\.result\.transfers, newCarry: D\.result\.newCarry \};[^}]*?\$\('confirm'\)\.hidden = false;/,
+    /settleVersion = D\.version;\s*settleShown = \{ step: D\.step, transfers: D\.result\.transfers, newCarry: D\.result\.newCarry \};[\s\S]*?\$\('confirm'\)\.hidden = false;/,
   );
   assert.match(script, /run\('settle', \[settleVersion, settleShown\]/);
   assert.match(script, /!\$\('confirm'\)\.hidden && D\.version !== settleVersion/);
@@ -75,7 +75,8 @@ test('recording a transfer sends the version and numbers seen when the form open
 
 test('recorded transfers are kept out of the purchase list and the purchase count', () => {
   assert.match(script, /buys = D\.items\.filter\(\(it\) => !it\.pay\)/);
-  assert.match(script, /\$\{buys\.length\} khoản/);
+  assert.match(script, /\$\{okBuys\} khoản/);
+  assert.match(script, /okBuys = buys\.filter\(\(it\) => !R\.errors\[it\.id\]\)/);
   assert.doesNotMatch(script, /\$\{D\.items\.length\} khoản/);
 });
 
@@ -103,4 +104,9 @@ test('an invalid amount cell is shown as ? rather than ¥0', () => {
   assert.equal(amt(null), '?');
   assert.equal(amt(1200), '¥1,200');
   assert.doesNotMatch(script, /\$\{yen\(it\.a\)\}/);
+});
+
+test('the settle confirm box lists every recorded transfer', () => {
+  assert.match(script, /\$\('confirm-text'\)\.textContent = paid\.length/);
+  assert.match(script, /Các lần chuyển đã ghi: \$\{paid\.join\('; '\)\}/);
 });
