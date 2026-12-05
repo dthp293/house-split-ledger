@@ -23,6 +23,7 @@ class FakeSheet {
     this.name = name;
     this.rows = [];
     this.failDeleteAfter = Infinity; // simulate Google stopping the script during a settle
+    this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
   }
   getName() {
     return this.name;
@@ -32,6 +33,7 @@ class FakeSheet {
   }
   getRange(r, c, nr = 1, nc = 1) {
     const rows = this.rows;
+    const sheet = this;
     return {
       getValues() {
         const out = [];
@@ -55,6 +57,11 @@ class FakeSheet {
       },
       getValue() {
         return this.getValues()[0][0];
+      },
+      setDataValidation(rule) {
+        assert.equal(rule, 'checkbox');
+        assert.deepEqual([c, nc], [6, 3]);
+        for (let i = 0; i < nr; i++) sheet.checkboxRows.add(r + i);
       },
     };
   }
@@ -81,7 +88,10 @@ beforeEach(() => {
     getSpreadsheetTimeZone: () => 'Asia/Tokyo',
   };
   ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => spreadsheet,
+      newDataValidation: () => ({ requireCheckbox: () => ({ build: () => 'checkbox' }) }),
+    },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
     HtmlService: {},
@@ -334,4 +344,77 @@ test('a history sheet from before the settle id column gets the new header', () 
   ]);
   app.getData();
   assert.equal(sheets['Lịch sử chốt'].rows[0][7], 'Mã lần chốt');
+});
+
+const OLD_ITEM_HEADER = [
+  'ID',
+  'Ngày',
+  'Món / nơi mua',
+  'Ai trả (người số)',
+  'Số tiền (¥)',
+  'Người 1 không dùng',
+  'Người 2 không dùng',
+  'Người 3 không dùng',
+];
+
+test('use columns are named after the people and store who uses each item', () => {
+  app.getData();
+  app.saveSettings({ names: ['Phúc', 'Thảo', 'Dung'], step: 1 });
+  const d = app.addItem(item(0, 900, [false, true, false]));
+  const s = sheets['Khoản mua'];
+  assert.deepEqual(s.rows[0].slice(5), ['Phúc dùng', 'Thảo dùng', 'Dung dùng']);
+  assert.deepEqual([...s.rows[1].slice(5)], [true, false, true]);
+  assert.ok(s.checkboxRows.has(2));
+  assert.equal(s.checkboxRows.size, 1); // never the whole column
+  assert.deepEqual(d.items[0].ex, [false, true, false]);
+  app.saveSettings({ names: ['=A', 'Thảo', 'Dung'], step: 1 });
+  assert.equal(s.rows[0][5], '=A dùng');
+});
+
+test('a new sheet gets use columns named from the settings', () => {
+  app.getData();
+  assert.deepEqual(sheets['Khoản mua'].rows[0].slice(5), ['Tôi dùng', 'Bạn A dùng', 'Bạn B dùng']);
+});
+
+test('a sheet with the old "không dùng" columns is converted on first open', () => {
+  app.getData();
+  app.saveSettings({ names: ['Phúc', 'Thảo', 'Dung'], step: 1 });
+  const s = sheets['Khoản mua'];
+  s.rows = [
+    OLD_ITEM_HEADER.slice(),
+    ['a', '2026-12-04', 'Thảm', 1, 330, false, false, false],
+    ['b', '2026-12-04', 'Dép', 1, 330, true, false, true],
+    ['', '', '', '', '', '', '', ''],
+  ];
+  const d = app.getData();
+  assert.deepEqual(s.rows[0].slice(5), ['Phúc dùng', 'Thảo dùng', 'Dung dùng']);
+  assert.deepEqual(s.rows[1].slice(5), [true, true, true]);
+  assert.deepEqual(s.rows[2].slice(5), [false, true, false]);
+  assert.deepEqual(s.rows[3].slice(5), ['', '', '']); // empty rows stay empty
+  assert.deepEqual([...s.checkboxRows].sort(), [2, 3, 4]);
+  assert.deepEqual(
+    d.items.map((i) => i.ex),
+    [
+      [false, false, false],
+      [true, false, true],
+    ],
+  );
+  assert.deepEqual(d.result.owe, [660, 660 + 1980, 660]); // in sixths: Thảm split 3 ways, Dép for Thảo only
+  // Opening again changes nothing.
+  app.getData();
+  assert.deepEqual(s.rows[2].slice(5), [false, true, false]);
+});
+
+test('an old-layout sheet is read with the old meaning if nothing has converted it yet', () => {
+  app.getData();
+  const s = sheets['Khoản mua'];
+  s.rows = [OLD_ITEM_HEADER.slice(), ['b', '2026-12-04', 'Dép', 1, 330, true, false, true]];
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.read_().items[0].ex)), [true, false, true]);
+});
+
+test('saving names from the page keeps the rounding step set in the sheet', () => {
+  app.saveSettings({ names: ['A', 'B', 'C'], step: 100 });
+  const d = app.saveSettings({ names: ['Phúc', 'Thảo', 'Dung'] });
+  assert.deepEqual(d.names, ['Phúc', 'Thảo', 'Dung']);
+  assert.equal(d.step, 100);
 });

@@ -37,3 +37,9 @@ test('settling sends the version seen when the confirm box opened, not a reloade
   assert.match(script, /run\('settle', \[settleVersion\]/);
   assert.match(script, /!\$\('confirm'\)\.hidden && D\.version !== settleVersion/);
 });
+
+test('the add form ticks everyone by default and sends who does not use the item', () => {
+  assert.match(script, /\$\('f-use' \+ i\)\?\.checked \?\? true/);
+  assert.match(script, /ex = \[0, 1, 2\]\.map\(\(i\) => !\$\('f-use' \+ i\)\.checked\)/);
+  assert.match(script, /\$\('f-use' \+ i\)\.checked = true/);
+});
