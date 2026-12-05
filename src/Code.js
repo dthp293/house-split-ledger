@@ -37,6 +37,13 @@ const PENDING_LABEL = 'Lần chốt đang ghi (app tự quản lý)';
 const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
 const MAX_AMOUNT = 1e9;
+// Một lần chuyển tiền giữa hai người được ghi thành một dòng ở "Khoản mua" với ID
+// pay:<người chuyển>:<người nhận>:<số tiền>:<mã>, người số 1–3. Người chuyển ở cột "Ai trả", chỉ người nhận được
+// đánh dấu. Dòng này chỉ đổi số dư, không tính vào tổng chi. ID mang sẵn số liệu nên sửa tay lệch là bị phát hiện.
+const PAY_PREFIX = 'pay:';
+const PAY_ID = /^pay:([123]):([123]):([1-9][0-9]{0,9}):[^:]+$/;
+// Giới hạn độ dài JSON các khoản khi thêm khoản mua, chừa chỗ cho các lần chuyển và phần còn lại của dòng lịch sử.
+const MAX_ITEMS_TEXT = 40000;
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -57,6 +64,11 @@ function addItem(input) {
   return withLock_(() => {
     const st = read_();
     const it = cleanItem_(input);
+    if (itemsJson_(st.items).length > MAX_ITEMS_TEXT) {
+      throw new Error(
+        'Sổ đã quá dài để lưu vào một dòng lịch sử. Ghi các lần chuyển tiền và chốt sổ trước khi thêm khoản mới.',
+      );
+    }
     sheet_(SHEET_ITEMS).appendRow([
       Utilities.getUuid(),
       "'" + it.date,
@@ -78,6 +90,41 @@ function deleteItem(id) {
     const st = read_();
     const removed = deleteRowsById_([String(id)]);
     if (removed) setVersion_(st.version + 1);
+    return pack_(read_());
+  });
+}
+
+// Ghi một lần chuyển tiền thật. Số tiền và cặp người có thể khác lệnh đang hiện (chuyển lệch số, chuyển nhầm
+// người); phần còn thiếu được tính lại. expectedVersion và shown chặn trang cũ và lần bấm lặp lại.
+function markPaid(expectedVersion, shown, input) {
+  return withLock_(() => {
+    const st = read_();
+    if (st.version !== Number(expectedVersion)) {
+      throw new Error('Dữ liệu vừa có người thay đổi (có thể ai đó vừa ghi lần chuyển này). Xem lại số mới.');
+    }
+    if (st.badRows.length) throw new Error(badRowsMessage_(st.badRows));
+    const r = compute_(st);
+    if (!r.ok) throw new Error('Còn dòng bị lỗi. Sửa hoặc xoá dòng đó trước khi ghi lần chuyển.');
+    if (!sameNumbers_(shown, st.step, r)) {
+      throw new Error('Số tiền vừa thay đổi trong sheet. Trang đã tải lại số mới, hãy xem lại.');
+    }
+    const pay = cleanPay_(input);
+    if (itemsJson_(st.items).length > MAX_CELL_TEXT - 1000) {
+      throw new Error('Sổ đã quá dài. Hoàn tác các lần ghi chuyển bị trùng hoặc nhầm rồi thử lại.');
+    }
+    const id = PAY_PREFIX + (pay.from + 1) + ':' + (pay.to + 1) + ':' + pay.amt + ':' + Utilities.getUuid();
+    sheet_(SHEET_ITEMS).appendRow([
+      id,
+      "'" + pay.date,
+      txt_('Đã chuyển: ' + st.names[pay.from] + ' → ' + st.names[pay.to]),
+      pay.from + 1,
+      pay.amt,
+      pay.to === 0,
+      pay.to === 1,
+      pay.to === 2,
+    ]);
+    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
+    setVersion_(st.version + 1);
     return pack_(read_());
   });
 }
@@ -122,14 +169,28 @@ function settle(expectedVersion, shown) {
       );
     }
 
-    const txText = r.transfers.length
-      ? r.transfers
-          .map((t) => st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US'))
+    // Chỉ chốt khi mọi lần chuyển đã được ghi, nên lịch sử chỉ chứa tiền đã chuyển thật.
+    if (r.transfers.length) {
+      throw new Error(
+        'Còn ' + r.transfers.length + ' lệnh chuyển chưa ghi "Đã chuyển". Ghi từng lần chuyển rồi mới chốt sổ.',
+      );
+    }
+    const pays = st.items.filter((it) => it.pay);
+    const txText = pays.length
+      ? 'Đã chuyển: ' +
+        pays
+          .map((it) => {
+            const t = payInfo_(it.id);
+            return (
+              st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US') + ' (' + it.date + ')'
+            );
+          })
           .join('; ')
       : 'Không ai phải chuyển';
     const p = {
       id: Utilities.getUuid(),
       ids: st.items.map((it) => it.id),
+      n: st.items.length - pays.length,
       when: Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm'),
       total: r.total,
       tx: txText,
@@ -138,12 +199,8 @@ function settle(expectedVersion, shown) {
       version: st.version + 1,
     };
     const pendingText = JSON.stringify(p);
-    if (JSON.stringify(st.items).length > MAX_CELL_TEXT || pendingText.length > MAX_CELL_TEXT) {
-      throw new Error(
-        'Có quá nhiều khoản (' +
-          st.items.length +
-          ') để lưu vào một dòng lịch sử. Xoá bớt vài khoản, chốt, rồi thêm lại.',
-      );
+    if (itemsJson_(st.items).length > MAX_CELL_TEXT || pendingText.length > MAX_CELL_TEXT) {
+      throw new Error('Sổ quá dài để lưu vào một dòng lịch sử. Hoàn tác các lần ghi chuyển bị trùng hoặc nhầm.');
     }
     // Ghi kế hoạch chốt vào một ô trước khi đổi bất cứ gì. Nếu Google dừng script giữa chừng,
     // lần gọi sau đọc ô này và làm nốt các bước còn lại, nên không bao giờ tính trùng hay mất khoản.
@@ -160,8 +217,32 @@ function compute_(st) {
     owe = [0, 0, 0],
     detail = [[], [], []],
     errors = {};
+  const sent = [0, 0, 0],
+    got = [0, 0, 0];
   let errorCount = 0;
+  // ID trùng (ví dụ chép tay một dòng) sẽ bị tính hai lần: báo lỗi thay vì dùng.
+  const seen = new Map();
   st.items.forEach((it) => {
+    seen.set(it.id, (seen.get(it.id) || 0) + 1);
+  });
+  st.items.forEach((it) => {
+    if (seen.get(it.id) > 1) {
+      errors[it.id] = 'ID bị trùng (dòng bị chép?). Xoá dòng thừa trong sheet.';
+      errorCount++;
+      return;
+    }
+    if (it.pay) {
+      const pe = payError_(it);
+      if (pe) {
+        errors[it.id] = pe;
+        errorCount++;
+        return;
+      }
+      const t = payInfo_(it.id);
+      sent[t.from] += t.amt;
+      got[t.to] += t.amt;
+      return;
+    }
     const n = it.ex.filter((x) => !x).length;
     const e = itemError_(it, n);
     if (e) {
@@ -178,7 +259,7 @@ function compute_(st) {
       }
     });
   });
-  const net = [0, 1, 2].map((i) => st.carry[i] + 6 * paid[i] - owe[i]);
+  const net = [0, 1, 2].map((i) => st.carry[i] + 6 * (paid[i] + sent[i] - got[i]) - owe[i]);
   const S = 6 * st.step;
   const q = net.map((x) => Math.floor(x / S));
   const fr = net.map((x, i) => x - q[i] * S);
@@ -213,6 +294,8 @@ function compute_(st) {
   return {
     paid: paid,
     owe: owe,
+    sent: sent,
+    got: got,
     net: net,
     r: r,
     newCarry: newCarry,
@@ -222,6 +305,27 @@ function compute_(st) {
     ok: errorCount === 0 && !(st.badRows && st.badRows.length),
     total: paid[0] + paid[1] + paid[2],
   };
+}
+
+function isPay_(id) {
+  return String(id).indexOf(PAY_PREFIX) === 0;
+}
+
+// Người số 0–2 và số tiền lấy từ ID của dòng chuyển tiền; null nếu ID sai dạng.
+function payInfo_(id) {
+  const m = PAY_ID.exec(String(id));
+  if (!m) return null;
+  const t = { from: Number(m[1]) - 1, to: Number(m[2]) - 1, amt: Number(m[3]) };
+  return t.from !== t.to && t.amt <= MAX_AMOUNT ? t : null;
+}
+
+function payError_(it) {
+  const t = payInfo_(it.id);
+  const bad = 'Dòng chuyển tiền bị sửa tay sai. Xoá dòng này rồi ghi lại lần chuyển.';
+  if (!t) return bad;
+  const receivers = [0, 1, 2].filter((i) => !it.ex[i]);
+  if (it.p !== t.from || it.a !== t.amt || receivers.length !== 1 || receivers[0] !== t.to) return bad;
+  return '';
 }
 
 function itemError_(it, n) {
@@ -328,6 +432,7 @@ function read_() {
       p: Number(r[3]) - 1,
       a: Number(r[4]),
       ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
+      pay: isPay_(r[0]),
     }));
   const history = rows_(SHEET_HISTORY, 6)
     .slice(-20)
@@ -458,12 +563,12 @@ function finishSettle_(p) {
     const items = read_().items.filter((it) => ids.has(it.id));
     hs.appendRow([
       "'" + p.when,
-      items.length,
+      p.n !== undefined ? p.n : items.length,
       p.total,
       txt_(p.tx),
       JSON.stringify(p.before),
       JSON.stringify(p.carry),
-      JSON.stringify(items),
+      itemsJson_(items),
       txt_(p.id),
     ]);
   }
@@ -517,6 +622,28 @@ function cleanItem_(input) {
   const e = itemError_(it, ex.filter((x) => !x).length);
   if (e) throw new Error(e);
   return it;
+}
+
+function cleanPay_(input) {
+  if (!input || typeof input !== 'object') throw new Error('Dữ liệu lần chuyển không hợp lệ.');
+  const from = Number(input.from),
+    to = Number(input.to);
+  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x <= 2) || from === to) {
+    throw new Error('Người chuyển và người nhận phải là hai người khác nhau.');
+  }
+  const raw = String(input.amt).replace(/[,\s¥]/g, '');
+  const amt = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  if (!(Number.isInteger(amt) && amt > 0)) throw new Error('Số tiền phải là số nguyên dương.');
+  if (amt > MAX_AMOUNT) throw new Error('Mỗi lần ghi tối đa ¥1,000,000,000. Số lớn hơn thì ghi thành nhiều lần.');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date))
+    ? String(input.date)
+    : Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  return { from: from, to: to, amt: amt, date: date };
+}
+
+// JSON các khoản lưu vào lịch sử: đúng các trường như trước, không thêm cờ nào (dòng chuyển tiền nhận ra qua ID).
+function itemsJson_(items) {
+  return JSON.stringify(items.map((it) => ({ id: it.id, date: it.date, w: it.w, p: it.p, a: it.a, ex: it.ex })));
 }
 
 function cleanText_(v, max, label) {
