@@ -95,3 +95,12 @@ test('reloads after a failed write go through run(), never alongside another loa
 test('rows whose ID is on several lines get no delete button', () => {
   assert.equal((script.match(/const del = dup\(it\)\s*\? ''/g) || []).length, 2);
 });
+
+test('an invalid amount cell is shown as ? rather than ¥0', () => {
+  const amt = new Function(
+    script.match(/const yen = [^;]*;/)[0] + script.match(/const amt = [^;]*;/)[0] + 'return amt;',
+  )();
+  assert.equal(amt(null), '?');
+  assert.equal(amt(1200), '¥1,200');
+  assert.doesNotMatch(script, /\$\{yen\(it\.a\)\}/);
+});
