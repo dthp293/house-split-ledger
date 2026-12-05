@@ -13,9 +13,9 @@ Repo này chỉ chứa code, không bao giờ chứa dữ liệu chi tiêu của
 
 - Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người đều được đánh dấu; bỏ đánh dấu người nào không dùng món đó. Trong sheet đây là các cột ô đánh dấu mang tên từng người ("An dùng" = An có dùng).
 - Mọi số tiền được tính bằng số nguyên theo đơn vị ⅙ yên, nên phần như ⅓ hay ⅔ yên được giữ chính xác, không có sai số làm tròn.
-- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, đặt ở ô B4 trang "Cài đặt" trong sheet). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn.
+- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, đặt ở ô B4 trang "Cài đặt" trong sheet). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn. Khi phần lẻ đúng bằng nửa bước, người đứng trước trong danh sách (Người 1, 2, 3) được làm tròn lên.
 - Với 3 người, mỗi lần chốt cần tối đa 2 lệnh chuyển.
-- Mỗi lệnh chuyển có nút **Đã chuyển**. Bấm sau khi đã chuyển tiền; số tiền được điền sẵn và sửa được thành số thật đã chuyển. Lần chuyển đã ghi là một dòng trong trang "Khoản mua" có ID bắt đầu bằng `pay:`; dòng này được tính vào số dư nhưng không tính vào chi tiêu. Nếu số tiền khác số hiện trên trang, các lệnh còn lại được tính lại. Ghi nhầm thì bấm **Hoàn tác**.
+- Mỗi lệnh chuyển có nút **Đã chuyển**. Bấm sau khi đã chuyển tiền; số tiền được điền sẵn và sửa được thành số thật đã chuyển. Lần chuyển đã ghi là một dòng trong trang "Khoản mua" có ID bắt đầu bằng `pay:`; dòng này được tính vào số dư nhưng không tính vào chi tiêu. Nếu số tiền khác số hiện trên trang, các lệnh còn lại được tính lại. Ghi nhầm thì bấm **Hoàn tác** trước khi chốt; đã chốt rồi thì ghi một lần chuyển ngược lại ở kỳ mới. Hộp xác nhận trước khi chốt liệt kê mọi lần chuyển đã ghi để kịp phát hiện chỗ nhầm.
 - Khi mọi lệnh chuyển đã được ghi, bấm **Chốt sổ**: các khoản mua và các lần chuyển đã ghi được chuyển vào trang "Lịch sử chốt" kèm đầy đủ chi tiết, và phần lẻ được giữ lại. App không cho chốt khi còn lệnh chưa ghi.
 
 ## Cài đặt (khoảng 5 phút)
@@ -72,6 +72,8 @@ CI chạy các bước kiểm tra này ở mỗi pull request và mỗi lần pu
 - Thêm khoản mua qua app. Dòng gõ tay vào trang "Khoản mua" không có ID, nên app sẽ cảnh báo và không cho chốt cho đến khi xoá dòng đó.
 - Ghi lần chuyển cũng qua app. Dòng `pay:` bị sửa tay đến mức không khớp với ID sẽ báo lỗi và chặn chốt sổ cho đến khi xoá.
 - Dòng bị chép có cùng ID với dòng gốc nên cả hai cùng báo lỗi. App không biết dòng nào là thật nên không xoá dòng nào: hãy xoá dòng thừa ngay trong trang "Khoản mua".
+- Không chèn, xoá hay di chuyển cột trong trang "Khoản mua", và không đổi tên 3 trang. Cột F–H phải luôn là 3 cột "… dùng"; nếu cột bị lệch, hoặc mất một trang sau khi đã chốt, app dừng và báo lỗi thay vì chia sai.
+- Tên 3 người phải khác nhau.
 - Ô người trả và ô số tiền phải là số. Ô bị sửa thành chữ, ngày tháng hay giá trị ô đánh dấu sẽ báo lỗi ở dòng đó.
 - Phải ghi đủ mọi lần chuyển mới chốt được, nên kỳ chỉ đóng khi mọi người đã chuyển xong. Mỗi kỳ chứa được khoảng 300 khoản mua; quá mức đó app sẽ yêu cầu ghi các lần chuyển và chốt sổ trước khi thêm khoản mới.
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Các lần chuyển đã ghi nằm cùng danh sách với cùng các trường: `id` bắt đầu bằng `pay:`, `p` là người chuyển, `a` là số tiền, người nhận là người duy nhất có giá trị `false` trong `ex`. Khi cộng chi tiêu thì bỏ các dòng này ra. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
