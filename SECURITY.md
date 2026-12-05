@@ -8,7 +8,7 @@ Don't open a public issue for a security problem.
 ## How the app protects data
 
 - **Data stays in your own Google Sheet.** This repository and the deployed web app contain no spending data, spreadsheet IDs, URLs or credentials.
-- **Access follows the sheet's sharing.** The web app runs as the person using it (`executeAs: USER_ACCESSING`), so only people the spreadsheet is shared with can use it: editors can read and change the data, and viewers can read it but every change fails. Anyone else who opens the URL gets an error.
+- **Access follows the sheet's sharing.** The web app runs as the person using it (`executeAs: USER_ACCESSING`), so only people the spreadsheet is shared with can use it: editors can read and change the data, and viewers can read it but every change fails. Anyone else who opens the URL gets an error. This depends on the deployment's **Execute as** setting being "User accessing the web app": with "Me", anyone with the URL and a Google account acts with the owner's permissions. The README describes how to check it.
 - **Narrow permission.** `@OnlyCurrentDoc` limits the script to the spreadsheet it is attached to.
 - **Server-side checks.** Every write is validated on the server: amounts must be positive whole yen, names and item text have length limits, the rounding step must be 1, 10 or 100, and a recorded transfer must be between two different people. A transfer row whose ID doesn't match its cells, or a duplicated ID, is treated as an error and blocks settling.
 - **No formula injection.** All text is written to the sheet as plain text, so input such as `=IMPORTXML(...)` is never run as a formula.
