@@ -11,7 +11,7 @@ This repository holds only code, never anyone's spending data.
 
 ## How the split works
 
-- Each purchase is split evenly between the people who use it. Everyone is ticked by default; untick whoever doesn't use an item. In the sheet these are checkbox columns named after each person ("Phúc dùng" = Phúc uses it).
+- Each purchase is split evenly between the people who use it. Everyone is ticked by default; untick whoever doesn't use an item. In the sheet these are checkbox columns named after each person ("An dùng" = An uses it).
 - All amounts are whole numbers of sixths of a yen, so shares such as ⅓ or ⅔ of a yen are kept exactly, with no rounding error.
 - Transfers are always whole amounts (¥1, ¥10 or ¥100, set in cell B4 of the "Cài đặt" sheet). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step.
 - With three people, each settlement needs at most two transfers.
@@ -47,6 +47,8 @@ The script asks for access only to the spreadsheet it is attached to (`@OnlyCurr
 ### Updating the code
 
 After changing the code in the editor, open **Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy**. The URL stays the same.
+
+Deploy the new version **before** anyone opens the app or runs a function in the editor. Some updates convert the sheet the first time the new code runs. For example, sheets with the old "Người X không dùng" columns get columns named after each person, ticked for who uses the item. A deployment still running the old code would read a converted sheet the wrong way round.
 
 ## Development
 
