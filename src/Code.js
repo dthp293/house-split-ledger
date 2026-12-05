@@ -104,7 +104,9 @@ function saveSettings(input) {
   });
 }
 
-function settle(expectedVersion) {
+// shown: bước làm tròn, lệnh chuyển và phần lẻ mà hộp xác nhận đang hiện. Sửa tay trong sheet
+// (ví dụ ô B4) không đổi phiên bản dữ liệu, nên so cả các số này để không chốt khác số người bấm đã xem.
+function settle(expectedVersion, shown) {
   return withLock_(() => {
     const st = read_();
     if (st.version !== Number(expectedVersion)) {
@@ -114,6 +116,11 @@ function settle(expectedVersion) {
     const r = compute_(st);
     if (!r.ok) throw new Error('Còn khoản mua bị lỗi. Sửa hoặc xoá khoản đó trước khi chốt.');
     if (!st.items.length && !r.transfers.length) throw new Error('Chưa có gì để chốt.');
+    if (shown !== undefined && !sameNumbers_(shown, st.step, r)) {
+      throw new Error(
+        'Số tiền vừa thay đổi trong sheet (ví dụ bước làm tròn). Trang đã tải lại số mới, hãy xem lại rồi chốt lại.',
+      );
+    }
 
     const txText = r.transfers.length
       ? r.transfers
@@ -242,7 +249,10 @@ function setup_() {
     const values = [['Tôi'], ['Bạn A'], ['Bạn B'], [1], [0], [0], [0], [0]];
     s.getRange(1, 1, 10, 2).setValues(
       SETTINGS_LABELS.map((l, i) => [l, values[i][0]]).concat([
-        ['Ghi chú', 'Trang này do web app quản lý. Không sửa tay phần lẻ, phiên bản hay lần chốt đang ghi.'],
+        [
+          'Ghi chú',
+          'Trang này do web app quản lý. Chỉ sửa tay ô B4 (1, 10 hoặc 100); không sửa phần lẻ, phiên bản hay lần chốt đang ghi.',
+        ],
         [PENDING_LABEL, ''],
       ]),
     );
@@ -396,6 +406,12 @@ function migrateUseColumns_() {
   sheet_(SHEET_ITEMS)
     .getRange(1, 6, rows.length + 1, 3)
     .setValues([useHeaders_(names_())].concat(flipped));
+}
+
+function sameNumbers_(shown, step, r) {
+  const key = (s, transfers, carry) =>
+    JSON.stringify([Number(s), (transfers || []).map((t) => [t.from, t.to, t.amt]), carry]);
+  return !!shown && key(shown.step, shown.transfers, shown.newCarry) === key(step, r.transfers, r.newCarry);
 }
 
 function setVersion_(v) {
