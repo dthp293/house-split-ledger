@@ -13,9 +13,10 @@ This repository holds only code, never anyone's spending data.
 
 - Each purchase is split evenly between the people who use it. Everyone is ticked by default; untick whoever doesn't use an item. In the sheet these are checkbox columns named after each person ("An dùng" = An uses it).
 - All amounts are whole numbers of sixths of a yen, so shares such as ⅓ or ⅔ of a yen are kept exactly, with no rounding error.
-- Transfers are always whole amounts (¥1, ¥10 or ¥100, set in cell B4 of the "Cài đặt" sheet). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step.
+- Transfers are always whole amounts (¥1, ¥10 or ¥100, set in cell B4 of the "Cài đặt" sheet). What cannot be transferred is recorded per person as a remainder and carried into the next settlement, so nobody loses money over time. Each remainder stays smaller than one rounding step. When a remainder is exactly half a step, the earlier person in the list (Người 1, 2, 3) is the one rounded up.
 - With three people, each settlement needs at most two transfers.
-- After everyone has paid, press **Settle**: the purchases move to the "Lịch sử chốt" (settlement history) sheet with full detail, and the remainders are kept.
+- Each transfer has a **Đã chuyển** (paid) button. Press it after sending the money; the amount is filled in and can be changed to what was really sent. A recorded transfer is a row in "Khoản mua" with an ID starting `pay:`; it counts towards the balances but not towards spending. If the amount differs from the one shown, the remaining transfers are recalculated. A wrong record can be undone with **Hoàn tác** until the period is settled; after that, record a transfer the other way in the new period. The confirm box before settling lists every recorded transfer so mistakes can be caught first.
+- When every transfer is recorded, press **Chốt sổ** (Settle): the purchases and the recorded transfers move to the "Lịch sử chốt" (settlement history) sheet with full detail, and the remainders are kept. The app refuses to settle while a transfer is still unrecorded.
 
 The interface is in Vietnamese.
 
@@ -50,6 +51,8 @@ After changing the code in the editor, open **Deploy → Manage deployments → 
 
 Deploy the new version **before** anyone opens the app or runs a function in the editor. Some updates convert the sheet the first time the new code runs. For example, sheets with the old "Người X không dùng" columns get columns named after each person, ticked for who uses the item. A deployment still running the old code would read a converted sheet the wrong way round.
 
+Code from before the **Đã chuyển** button reads recorded transfers as purchases. The balances stay right, but spending totals look too high and it allows settling with transfers left, so don't roll back while transfers are recorded.
+
 ## Development
 
 Requires Node.js 22 or later.
@@ -69,7 +72,13 @@ CI runs the same checks on every pull request and every push to `main`, and Code
 
 - Don't edit the remainders, the data version or the pending-settlement cell in the "Cài đặt" sheet by hand while the app is in use.
 - Add purchases through the app. A row typed into "Khoản mua" by hand has no ID, so the app shows a warning and won't settle until it is removed.
-- Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Google Sheets' own version history (File → Version history) records every change as well.
+- Record transfers through the app too. A `pay:` row edited by hand so that it no longer matches its ID is shown as an error and blocks settling until it is deleted.
+- A copied row has the same ID as its original, so both are shown as errors. The app can't tell which one is real and won't delete either: delete the extra row in the "Khoản mua" sheet.
+- Don't insert, delete or move columns in "Khoản mua", and don't rename the three sheets. Columns F–H must stay the three "… dùng" columns; if they shift, or a sheet goes missing after a settlement, the app stops with an error instead of splitting wrongly.
+- The three names must be different.
+- Payer and amount cells must hold numbers. A cell edited to text, a date or a checkbox value is shown as an error on that row.
+- Settling needs every transfer recorded, so the period stays open until everyone has paid. A period holds up to roughly 300 purchases; after that the app asks to record the transfers and settle before adding more.
+- Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Recorded transfers are in the same list with the same fields: their `id` starts with `pay:`, `p` is the sender, `a` the amount and the receiver is the only person in `ex` marked `false`. Leave them out when adding up spending. Google Sheets' own version history (File → Version history) records every change as well.
 - Keep the web app URL, the spreadsheet ID and any spending data out of this repository.
 
 ## Contributing

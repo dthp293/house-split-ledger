@@ -37,6 +37,13 @@ const PENDING_LABEL = 'Lần chốt đang ghi (app tự quản lý)';
 const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
 const MAX_AMOUNT = 1e9;
+// Một lần chuyển tiền giữa hai người được ghi thành một dòng ở "Khoản mua" với ID
+// pay:<người chuyển>:<người nhận>:<số tiền>:<mã>, người số 1–3. Người chuyển ở cột "Ai trả", chỉ người nhận được
+// đánh dấu. Dòng này chỉ đổi số dư, không tính vào tổng chi. ID mang sẵn số liệu nên sửa tay lệch là bị phát hiện.
+const PAY_PREFIX = 'pay:';
+const PAY_ID = /^pay:([123]):([123]):([1-9][0-9]{0,9}):[^:]+$/;
+// Giới hạn độ dài JSON các khoản khi thêm khoản mua, chừa chỗ cho các lần chuyển và phần còn lại của dòng lịch sử.
+const MAX_ITEMS_TEXT = 40000;
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -50,13 +57,22 @@ function getData() {
   setup_();
   // Một lần chốt trước bị dừng giữa chừng, hoặc sheet còn cột kiểu cũ: xử lý xong rồi mới trả dữ liệu.
   if (pending_() || needsMigration_()) return withLock_(() => pack_(read_()));
-  return pack_(read_());
+  // Đọc không khoá: nếu đúng lúc đó có người đang chốt, các trang có thể bị đọc ở hai thời điểm khác nhau.
+  // Khi phiên bản đổi hoặc một lần chốt bắt đầu trong lúc đọc, đọc lại trong khoá cho chắc.
+  const st = read_();
+  if (pending_() || readVersion_() !== st.version) return withLock_(() => pack_(read_()));
+  return pack_(st);
 }
 
 function addItem(input) {
   return withLock_(() => {
     const st = read_();
     const it = cleanItem_(input);
+    if (itemsJson_(st.items).length > MAX_ITEMS_TEXT) {
+      throw new Error(
+        'Sổ đã quá dài để lưu vào một dòng lịch sử. Ghi các lần chuyển tiền và chốt sổ trước khi thêm khoản mới.',
+      );
+    }
     sheet_(SHEET_ITEMS).appendRow([
       Utilities.getUuid(),
       "'" + it.date,
@@ -76,8 +92,53 @@ function addItem(input) {
 function deleteItem(id) {
   return withLock_(() => {
     const st = read_();
+    // ID bị trùng (dòng bị chép rồi sửa): app không biết dòng nào là thật, nên không xoá dòng nào.
+    if (st.items.filter((it) => it.id === String(id)).length > 1) {
+      throw new Error('ID này nằm ở nhiều dòng (dòng bị chép). Xoá dòng thừa ngay trong sheet "Khoản mua".');
+    }
     const removed = deleteRowsById_([String(id)]);
-    if (removed) setVersion_(st.version + 1);
+    // Không còn dòng nào: thường là vừa có người chốt sổ. Báo ra, vì lần chuyển ghi nhầm đã nằm trong lịch sử.
+    if (!removed) {
+      throw new Error(
+        'Dòng này không còn trong kỳ hiện tại (có thể vừa có người chốt sổ). Nếu một lần chuyển đã bị ghi nhầm, hãy ghi một lần chuyển ngược lại ở kỳ này.',
+      );
+    }
+    setVersion_(st.version + 1);
+    return pack_(read_());
+  });
+}
+
+// Ghi một lần chuyển tiền thật. Số tiền và cặp người có thể khác lệnh đang hiện (chuyển lệch số, chuyển nhầm
+// người); phần còn thiếu được tính lại. expectedVersion và shown chặn trang cũ và lần bấm lặp lại.
+function markPaid(expectedVersion, shown, input) {
+  return withLock_(() => {
+    const st = read_();
+    if (st.version !== Number(expectedVersion)) {
+      throw new Error('Dữ liệu vừa có người thay đổi (có thể ai đó vừa ghi lần chuyển này). Xem lại số mới.');
+    }
+    if (st.badRows.length) throw new Error(badRowsMessage_(st.badRows));
+    const r = compute_(st);
+    if (!r.ok) throw new Error('Còn dòng bị lỗi. Sửa hoặc xoá dòng đó trước khi ghi lần chuyển.');
+    if (!sameNumbers_(shown, st.step, r)) {
+      throw new Error('Số tiền vừa thay đổi trong sheet. Trang đã tải lại số mới, hãy xem lại.');
+    }
+    const pay = cleanPay_(input);
+    if (itemsJson_(st.items).length > MAX_CELL_TEXT - 1000) {
+      throw new Error('Sổ đã quá dài. Hoàn tác các lần ghi chuyển bị trùng hoặc nhầm rồi thử lại.');
+    }
+    const id = PAY_PREFIX + (pay.from + 1) + ':' + (pay.to + 1) + ':' + pay.amt + ':' + Utilities.getUuid();
+    sheet_(SHEET_ITEMS).appendRow([
+      id,
+      "'" + pay.date,
+      txt_('Đã chuyển: ' + st.names[pay.from] + ' → ' + st.names[pay.to]),
+      pay.from + 1,
+      pay.amt,
+      pay.to === 0,
+      pay.to === 1,
+      pay.to === 2,
+    ]);
+    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
+    setVersion_(st.version + 1);
     return pack_(read_());
   });
 }
@@ -90,6 +151,9 @@ function saveSettings(input) {
     const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
     // Tiêu đề cột sẽ trùng tiêu đề kiểu cũ và bị đọc ngược.
+    if (new Set(names.map((n) => n.toLowerCase())).size < 3) {
+      throw new Error('Tên 3 người phải khác nhau, để không nhầm người chuyển và người nhận.');
+    }
     if (names.every((n, i) => n + ' dùng' === OLD_USE_HEADERS[i])) {
       throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
     }
@@ -122,14 +186,30 @@ function settle(expectedVersion, shown) {
       );
     }
 
-    const txText = r.transfers.length
-      ? r.transfers
-          .map((t) => st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US'))
+    // Chỉ chốt khi mọi lần chuyển đã được ghi, nên lịch sử chỉ chứa tiền đã chuyển thật.
+    if (r.transfers.length) {
+      throw new Error(
+        'Còn ' + r.transfers.length + ' lệnh chuyển chưa ghi "Đã chuyển". Ghi từng lần chuyển rồi mới chốt sổ.',
+      );
+    }
+    const pays = st.items.filter((it) => it.pay);
+    const txText = pays.length
+      ? 'Đã chuyển: ' +
+        pays
+          .map((it) => {
+            const t = payInfo_(it.id);
+            return (
+              st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US') + ' (' + it.date + ')'
+            );
+          })
           .join('; ')
       : 'Không ai phải chuyển';
     const p = {
       id: Utilities.getUuid(),
       ids: st.items.map((it) => it.id),
+      // Phần tiền của từng dòng lúc chốt, để lịch sử ghi đúng số đã tính kể cả khi ai đó sửa tay giữa chừng.
+      m: st.items.map((it) => [it.p, it.a, it.ex.map((x) => (x ? 1 : 0)).join('')]),
+      n: st.items.length - pays.length,
       when: Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm'),
       total: r.total,
       tx: txText,
@@ -138,12 +218,8 @@ function settle(expectedVersion, shown) {
       version: st.version + 1,
     };
     const pendingText = JSON.stringify(p);
-    if (JSON.stringify(st.items).length > MAX_CELL_TEXT || pendingText.length > MAX_CELL_TEXT) {
-      throw new Error(
-        'Có quá nhiều khoản (' +
-          st.items.length +
-          ') để lưu vào một dòng lịch sử. Xoá bớt vài khoản, chốt, rồi thêm lại.',
-      );
+    if (itemsJson_(st.items).length > MAX_CELL_TEXT || pendingText.length > MAX_CELL_TEXT) {
+      throw new Error('Sổ quá dài để lưu vào một dòng lịch sử. Hoàn tác các lần ghi chuyển bị trùng hoặc nhầm.');
     }
     // Ghi kế hoạch chốt vào một ô trước khi đổi bất cứ gì. Nếu Google dừng script giữa chừng,
     // lần gọi sau đọc ô này và làm nốt các bước còn lại, nên không bao giờ tính trùng hay mất khoản.
@@ -160,8 +236,32 @@ function compute_(st) {
     owe = [0, 0, 0],
     detail = [[], [], []],
     errors = {};
+  const sent = [0, 0, 0],
+    got = [0, 0, 0];
   let errorCount = 0;
+  // ID trùng (ví dụ chép tay một dòng) sẽ bị tính hai lần: báo lỗi thay vì dùng.
+  const seen = new Map();
   st.items.forEach((it) => {
+    seen.set(it.id, (seen.get(it.id) || 0) + 1);
+  });
+  st.items.forEach((it) => {
+    if (seen.get(it.id) > 1) {
+      errors[it.id] = 'ID bị trùng (dòng bị chép?). Xoá dòng thừa trong sheet.';
+      errorCount++;
+      return;
+    }
+    if (it.pay) {
+      const pe = payError_(it);
+      if (pe) {
+        errors[it.id] = pe;
+        errorCount++;
+        return;
+      }
+      const t = payInfo_(it.id);
+      sent[t.from] += t.amt;
+      got[t.to] += t.amt;
+      return;
+    }
     const n = it.ex.filter((x) => !x).length;
     const e = itemError_(it, n);
     if (e) {
@@ -178,7 +278,7 @@ function compute_(st) {
       }
     });
   });
-  const net = [0, 1, 2].map((i) => st.carry[i] + 6 * paid[i] - owe[i]);
+  const net = [0, 1, 2].map((i) => st.carry[i] + 6 * (paid[i] + sent[i] - got[i]) - owe[i]);
   const S = 6 * st.step;
   const q = net.map((x) => Math.floor(x / S));
   const fr = net.map((x, i) => x - q[i] * S);
@@ -213,6 +313,8 @@ function compute_(st) {
   return {
     paid: paid,
     owe: owe,
+    sent: sent,
+    got: got,
     net: net,
     r: r,
     newCarry: newCarry,
@@ -222,6 +324,27 @@ function compute_(st) {
     ok: errorCount === 0 && !(st.badRows && st.badRows.length),
     total: paid[0] + paid[1] + paid[2],
   };
+}
+
+function isPay_(id) {
+  return String(id).indexOf(PAY_PREFIX) === 0;
+}
+
+// Người số 0–2 và số tiền lấy từ ID của dòng chuyển tiền; null nếu ID sai dạng.
+function payInfo_(id) {
+  const m = PAY_ID.exec(String(id));
+  if (!m) return null;
+  const t = { from: Number(m[1]) - 1, to: Number(m[2]) - 1, amt: Number(m[3]) };
+  return t.from !== t.to && t.amt <= MAX_AMOUNT ? t : null;
+}
+
+function payError_(it) {
+  const t = payInfo_(it.id);
+  const bad = 'Dòng chuyển tiền bị sửa tay sai. Xoá dòng này rồi ghi lại lần chuyển.';
+  if (!t) return bad;
+  const receivers = [0, 1, 2].filter((i) => !it.ex[i]);
+  if (it.p !== t.from || it.a !== t.amt || receivers.length !== 1 || receivers[0] !== t.to) return bad;
+  return '';
 }
 
 function itemError_(it, n) {
@@ -243,6 +366,18 @@ function sheet_(name) {
 
 function setup_() {
   const ss = ss_();
+  // Đã chốt sổ mà mất trang "Cài đặt" hay "Khoản mua" (thường là bị đổi tên): đừng tạo trang mới, vì sẽ mất
+  // phần lẻ hoặc các khoản chưa chốt.
+  const hist0 = ss.getSheetByName(SHEET_HISTORY);
+  if (hist0 && hist0.getLastRow() > 1 && (!ss.getSheetByName(SHEET_SETTINGS) || !ss.getSheetByName(SHEET_ITEMS))) {
+    throw new Error(
+      'Không thấy trang "' +
+        SHEET_SETTINGS +
+        '" hoặc "' +
+        SHEET_ITEMS +
+        '" trong khi đã có lịch sử chốt. Nếu vừa đổi tên trang, hãy đặt lại đúng tên.',
+    );
+  }
   const settings = ss.getSheetByName(SHEET_SETTINGS);
   if (!settings) {
     const s = ss.insertSheet(SHEET_SETTINGS);
@@ -267,6 +402,15 @@ function setup_() {
     s.setFrozenRows(1);
   } else {
     checkHeaders_(items, ITEM_HEADERS, false);
+    // Cột F–H là ô "dùng" của người 1–3. Chèn hay xoá một cột sẽ đẩy chúng lệch đi và chia tiền sai: báo lỗi.
+    const use = items.getRange(1, 6, 1, 4).getValues()[0].map(String);
+    if (!use.slice(0, 3).every((h) => / dùng$/.test(h)) || / dùng$/.test(use[3])) {
+      throw new Error(
+        'Cột F–H của trang "' +
+          SHEET_ITEMS +
+          '" phải là 3 cột "… dùng" của 3 người, và cột I không được là cột "… dùng". Có thể vừa có cột bị chèn hoặc xoá: hãy hoàn tác (Ctrl+Z hoặc Lịch sử phiên bản).',
+      );
+    }
   }
   const history = ss.getSheetByName(SHEET_HISTORY);
   if (!history) {
@@ -305,11 +449,14 @@ function read_() {
     .map((r) => r[0]);
   const names = [0, 1, 2].map((i) => String(sv[i] || 'Người ' + (i + 1)));
   const step = Number(sv[3]);
-  const carry = [4, 5, 6].map((i) => Number(sv[i]));
+  const carry = [4, 5, 6].map((i) => (typeof sv[i] === 'number' ? sv[i] : NaN));
   const version = Number(sv[7]) || 0;
   if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
-  if (!carry.every(Number.isInteger) || carry[0] + carry[1] + carry[2] !== 0) {
-    throw new Error('Phần lẻ ở trang Cài đặt không hợp lệ: phải là số nguyên và tổng bằng 0.');
+  // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100 = 600 phần sáu yên); số lớn hơn là bị sửa tay.
+  if (!carry.every((c) => Number.isInteger(c) && Math.abs(c) < 6 * 100) || carry[0] + carry[1] + carry[2] !== 0) {
+    throw new Error(
+      'Phần lẻ (B5–B7) ở trang Cài đặt không hợp lệ: phải là 3 số nguyên nhỏ hơn 600 (¥100), tổng bằng 0. Lấy lại số đúng ở cột "Phần lẻ sau" của dòng cuối trang Lịch sử chốt.',
+    );
   }
   const all = rows_(SHEET_ITEMS, 8);
   // Dòng gõ tay không có ID thì app không xoá được khi chốt: báo ra thay vì lặng lẽ bỏ qua.
@@ -325,9 +472,11 @@ function read_() {
       id: String(r[0]),
       date: String(r[1]),
       w: String(r[2]),
-      p: Number(r[3]) - 1,
-      a: Number(r[4]),
+      // Chỉ nhận ô kiểu số: ô TRUE, ngày tháng hay chữ sửa tay thành lỗi trên dòng đó thay vì bị đổi thành số.
+      p: typeof r[3] === 'number' ? r[3] - 1 : NaN,
+      a: typeof r[4] === 'number' ? r[4] : NaN,
       ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
+      pay: isPay_(r[0]),
     }));
   const history = rows_(SHEET_HISTORY, 6)
     .slice(-20)
@@ -356,19 +505,30 @@ function rows_(name, cols) {
   return n > 0 ? s.getRange(2, 1, n, cols).getValues() : [];
 }
 
+// Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
+// của từng dòng ngay trước khi xoá, lệch thì đọc lại cột ID và làm lại, để không xoá nhầm hay bỏ sót dòng nào.
 function deleteRowsById_(ids) {
   const s = sheet_(SHEET_ITEMS);
   const set = new Set(ids);
-  const col = rows_(SHEET_ITEMS, 1);
-  keepSpareRows_(s, col.filter((r) => set.has(String(r[0]))).length);
   let removed = 0;
-  for (let i = col.length - 1; i >= 0; i--) {
-    if (set.has(String(col[i][0]))) {
-      s.deleteRow(i + 2);
-      removed++;
+  for (let pass = 0; pass < 5; pass++) {
+    const hits = [];
+    rows_(SHEET_ITEMS, 1).forEach((r, i) => {
+      if (set.has(String(r[0]))) hits.push(i + 2);
+    });
+    if (!hits.length) return removed;
+    keepSpareRows_(s, hits.length);
+    let shifted = false;
+    for (let k = hits.length - 1; k >= 0 && !shifted; k--) {
+      if (set.has(String(s.getRange(hits[k], 1).getValue()))) {
+        s.deleteRow(hits[k]);
+        removed++;
+      } else {
+        shifted = true;
+      }
     }
   }
-  return removed;
+  throw new Error('Trang "Khoản mua" đang bị chèn hoặc xoá dòng trong lúc app ghi. Đợi một chút rồi thử lại.');
 }
 
 // Mỗi lần xoá, lưới của sheet mất hẳn một dòng. Sheets không cho xoá dòng không đóng băng cuối cùng,
@@ -439,12 +599,20 @@ function badRowsMessage_(rows) {
   );
 }
 
+function readVersion_() {
+  return Number(sheet_(SHEET_SETTINGS).getRange(8, 2).getValue()) || 0;
+}
+
 function pending_() {
   const v = sheet_(SHEET_SETTINGS).getRange(10, 2).getValue();
   if (v === '' || v == null) return null;
   const p = safeJson_(v);
   if (!p || !Array.isArray(p.ids) || !Array.isArray(p.carry)) {
-    throw new Error('Ô "' + PENDING_LABEL + '" ở trang Cài đặt bị hỏng. Kiểm tra trang Lịch sử chốt rồi xoá ô đó.');
+    throw new Error(
+      'Ô "' +
+        PENDING_LABEL +
+        '" ở trang Cài đặt bị hỏng. Đừng xoá ngay: khôi phục ô đó bằng Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) để app làm nốt lần chốt.',
+    );
   }
   return p;
 }
@@ -452,18 +620,24 @@ function pending_() {
 // Làm các bước của một lần chốt. Chạy lại nhiều lần vẫn cho cùng kết quả.
 function finishSettle_(p) {
   const hs = sheet_(SHEET_HISTORY);
-  const last = hs.getLastRow();
-  if (!(last > 1 && String(hs.getRange(last, 8).getValue()) === p.id)) {
+  // Tìm mã lần chốt trong cả cột H (không chỉ dòng cuối), phòng khi trang lịch sử bị sắp xếp hay thêm dòng.
+  if (!rows_(SHEET_HISTORY, 8).some((r) => String(r[7]) === p.id)) {
     const ids = new Set(p.ids);
-    const items = read_().items.filter((it) => ids.has(it.id));
+    const money = new Map((p.m || []).map((m, i) => [p.ids[i], m]));
+    const items = read_()
+      .items.filter((it) => ids.has(it.id))
+      .map((it) => {
+        const m = money.get(it.id);
+        return m ? { ...it, p: m[0], a: m[1], ex: m[2].split('').map((x) => x === '1') } : it;
+      });
     hs.appendRow([
       "'" + p.when,
-      items.length,
+      p.n !== undefined ? p.n : items.length,
       p.total,
       txt_(p.tx),
       JSON.stringify(p.before),
       JSON.stringify(p.carry),
-      JSON.stringify(items),
+      itemsJson_(items),
       txt_(p.id),
     ]);
   }
@@ -507,8 +681,8 @@ function withLock_(fn) {
 function cleanItem_(input) {
   if (!input || typeof input !== 'object') throw new Error('Dữ liệu khoản mua không hợp lệ.');
   const w = cleanText_(input.w, 100, 'Món / nơi mua');
-  const p = Number(input.p);
-  const a = Number(String(input.a).replace(/[,\s¥]/g, ''));
+  const p = person_(input.p);
+  const a = amount_(input.a);
   const ex = [0, 1, 2].map((i) => !!(input.ex && input.ex[i] === true));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date))
     ? String(input.date)
@@ -517,6 +691,41 @@ function cleanItem_(input) {
   const e = itemError_(it, ex.filter((x) => !x).length);
   if (e) throw new Error(e);
   return it;
+}
+
+function cleanPay_(input) {
+  if (!input || typeof input !== 'object') throw new Error('Dữ liệu lần chuyển không hợp lệ.');
+  const from = person_(input.from),
+    to = person_(input.to);
+  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x <= 2) || from === to) {
+    throw new Error('Người chuyển và người nhận phải là hai người khác nhau.');
+  }
+  const amt = amount_(input.amt);
+  if (!(Number.isInteger(amt) && amt > 0)) throw new Error('Số tiền phải là số nguyên dương.');
+  if (amt > MAX_AMOUNT) throw new Error('Mỗi lần ghi tối đa ¥1,000,000,000. Số lớn hơn thì ghi thành nhiều lần.');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date))
+    ? String(input.date)
+    : Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  return { from: from, to: to, amt: amt, date: date };
+}
+
+// Người số 0–2 gửi từ trang: chỉ nhận số hoặc chữ số, để giá trị rỗng (null, '') không thành người 1.
+function person_(v) {
+  if (typeof v === 'number') return v;
+  return typeof v === 'string' && /^[0-9]+$/.test(v) ? Number(v) : NaN;
+}
+
+// Số tiền gửi từ trang: chỉ chữ số (cho phép dấu phẩy, khoảng trắng, ¥), để '1e3' hay '0x1F' không thành số khác.
+function amount_(v) {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string') return NaN;
+  const raw = v.replace(/[,\s¥]/g, '');
+  return /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+}
+
+// JSON các khoản lưu vào lịch sử: đúng các trường như trước, không thêm cờ nào (dòng chuyển tiền nhận ra qua ID).
+function itemsJson_(items) {
+  return JSON.stringify(items.map((it) => ({ id: it.id, date: it.date, w: it.w, p: it.p, a: it.a, ex: it.ex })));
 }
 
 function cleanText_(v, max, label) {

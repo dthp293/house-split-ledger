@@ -102,7 +102,9 @@ let app;
 let sheets;
 let ctx;
 
-beforeEach(() => {
+beforeEach(() => beforeEachReset());
+
+function beforeEachReset() {
   sheets = {};
   let uid = 0;
   const spreadsheet = {
@@ -123,12 +125,29 @@ beforeEach(() => {
   vm.runInContext(CODE, ctx);
   // google.script.run passes results to the page as JSON, so the tests do the same.
   app = {};
-  for (const name of ['getData', 'addItem', 'deleteItem', 'saveSettings', 'settle']) {
+  for (const name of ['getData', 'addItem', 'deleteItem', 'saveSettings', 'settle', 'markPaid']) {
     app[name] = (...args) => JSON.parse(JSON.stringify(ctx[name](...args)));
   }
-});
+}
 
 const item = (p, a, ex = [false, false, false], w = 'Món') => ({ date: '2026-12-01', w, p, a, ex });
+
+const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
+
+// Ghi một lần chuyển như trang làm: kèm phiên bản và các số đang hiện.
+const pay = (d, from, to, amt) => app.markPaid(d.version, shownOf(d), { from, to, amt, date: '2026-12-05' });
+
+// Ghi đúng mọi lệnh đang hiện, như khi mọi người đã chuyển xong.
+function payAll(d) {
+  for (const t of d.result.transfers.slice()) d = pay(d, t.from, t.to, t.amt);
+  assert.deepEqual(d.result.transfers, []);
+  return d;
+}
+
+const settleAll = (d) => {
+  const p = payAll(d);
+  return app.settle(p.version, shownOf(p));
+};
 
 function addSample() {
   app.addItem(item(0, 4280, undefined, 'Siêu thị'));
@@ -187,8 +206,8 @@ test('stores text as text so Sheets never runs it as a formula', () => {
     d.items.map((i) => i.w),
     ['=IMPORTXML("http://x","//a")', '-SUM(1)'],
   );
-  const s = app.settle(d.version); // history text starts with the name "@x"
-  assert.equal(s.history[0].tx, '@x → =A1 ¥300');
+  const s = settleAll(d); // the transfer row text and the history text start with the name "@x"
+  assert.equal(s.history[0].tx, 'Đã chuyển: @x → =A1 ¥300 (2026-12-05)');
 });
 
 test('deletes one item by id', () => {
@@ -202,14 +221,17 @@ test('deletes one item by id', () => {
 
 test('settling keeps the remainder, records history and clears the items', () => {
   const d = addSample();
-  const s = app.settle(d.version);
+  const s = settleAll(d);
   assert.equal(s.items.length, 0);
   assert.deepEqual(s.carry, [-4, 2, 2]);
   assert.equal(s.history.length, 1);
-  assert.equal(s.history[0].tx, 'Bạn A → Tôi ¥1,477; Bạn B → Tôi ¥327');
+  assert.equal(s.history[0].tx, 'Đã chuyển: Bạn A → Tôi ¥1,477 (2026-12-05); Bạn B → Tôi ¥327 (2026-12-05)');
+  assert.equal(s.history[0].n, 3); // purchases only
+  assert.equal(s.history[0].total, 7430); // transfers are not spending
   assert.deepEqual(s.history[0].carry, [-4, 2, 2]);
   const savedItems = JSON.parse(sheets['Lịch sử chốt'].rows[1][6]);
-  assert.equal(savedItems.length, 3);
+  assert.equal(savedItems.length, 5); // 3 purchases and 2 transfers
+  assert.deepEqual(Object.keys(savedItems[4]), ['id', 'date', 'w', 'p', 'a', 'ex']); // same fields as before
 });
 
 test('settling is refused when someone changed the data in between', () => {
@@ -258,9 +280,18 @@ test('over many settle periods nobody drifts: carry always equals an exact ledge
       });
     }
     if (!d.items.length && !d.result.transfers.length) continue;
+    // Sometimes someone pays a different amount first; the app then shows what is still owed.
+    if (d.result.transfers.length && rnd() < 0.3) {
+      const t = d.result.transfers[0];
+      const amt = 1 + Math.floor(rnd() * 2 * t.amt);
+      d = pay(d, t.from, t.to, amt);
+      life[t.to] -= 6n * BigInt(amt);
+      life[t.from] += 6n * BigInt(amt);
+    }
     const transfers = d.result.transfers;
     assert.ok(transfers.length <= 2);
-    d = app.settle(d.version);
+    if (!d.items.length) continue;
+    d = settleAll(d);
     for (const x of transfers) {
       assert.equal(x.amt % d.step, 0);
       life[x.to] -= 6n * BigInt(x.amt);
@@ -272,9 +303,9 @@ test('over many settle periods nobody drifts: carry always equals an exact ledge
 });
 
 function settleStoppingAfter(deletes) {
-  const d = addSample();
+  const d = payAll(addSample());
   sheets['Khoản mua'].failDeleteAfter = deletes;
-  assert.throws(() => app.settle(d.version), /maximum execution time/);
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
   sheets['Khoản mua'].failDeleteAfter = Infinity;
   return d;
 }
@@ -285,7 +316,7 @@ test('a settle stopped midway is finished by the next call, without double count
   assert.equal(d.items.length, 0);
   assert.deepEqual(d.carry, [-4, 2, 2]);
   assert.equal(d.history.length, 1);
-  assert.equal(JSON.parse(sheets['Lịch sử chốt'].rows[1][6]).length, 3);
+  assert.equal(JSON.parse(sheets['Lịch sử chốt'].rows[1][6]).length, 5);
   assert.equal(sheets['Cài đặt'].rows[9][1], '');
   assert.deepEqual(d.result.transfers, []);
 });
@@ -310,7 +341,7 @@ test('a settle sent with the old version after an interrupted settle is refused'
 test('settling with no items but a carried remainder to pay is allowed', () => {
   app.saveSettings({ names: ['A', 'B', 'C'], step: 10 });
   const d = app.addItem(item(0, 25));
-  const s1 = app.settle(d.version);
+  const s1 = settleAll(d);
   assert.deepEqual(s1.carry, [-20, 10, 10]); // −¥3⅓, +¥1⅔, +¥1⅔ left under the ¥10 step
   // With a ¥1 step the carried remainder alone now needs transfers.
   const s2 = app.saveSettings({ names: ['A', 'B', 'C'], step: 1 });
@@ -319,7 +350,8 @@ test('settling with no items but a carried remainder to pay is allowed', () => {
     { from: 0, to: 1, amt: 2 },
     { from: 0, to: 2, amt: 1 },
   ]);
-  const s3 = app.settle(s2.version);
+  assert.throws(() => app.settle(s2.version, shownOf(s2)), /Còn 2 lệnh chuyển/);
+  const s3 = settleAll(s2); // only transfer rows: the period can still be settled
   assert.equal(s3.history[0].n, 0);
   assert.deepEqual(s3.carry, s2.result.newCarry);
   assert.ok(s3.carry.every((c) => Math.abs(c) < 6));
@@ -378,7 +410,7 @@ test('the purchases sheet never runs out of rows after many deletes and settles'
     app.addItem(item(0, 300));
     app.addItem(item(1, 600));
     d = app.addItem(item(2, 900));
-    d = app.settle(d.version);
+    d = settleAll(d);
     assert.equal(d.items.length, 0);
   }
   d = app.addItem(item(0, 300));
@@ -485,22 +517,341 @@ test('names that would recreate the old headers are refused', () => {
   assert.deepEqual(d.names, ['Người 1 không', 'B', 'C']);
 });
 
-const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
-
 test('settling checks the numbers shown, so a rounding step changed in the sheet is caught', () => {
-  const d = addSample();
+  const d = payAll(addSample());
   sheets['Cài đặt'].rows[3][1] = 100; // someone edits B4 by hand; the version does not change
   assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
   const fresh = app.getData();
-  assert.equal(fresh.items.length, 3); // nothing was settled
+  assert.equal(fresh.items.length, 5); // nothing was settled
   assert.equal(fresh.history.length, 0);
-  const s = app.settle(fresh.version, shownOf(fresh));
+  const s = settleAll(fresh);
   assert.equal(s.items.length, 0);
   assert.deepEqual(s.carry, fresh.result.newCarry);
 });
 
 test('settling also catches an amount edited by hand in the sheet', () => {
-  const d = addSample();
+  const d = payAll(addSample());
   sheets['Khoản mua'].rows[1][4] = 9999;
   assert.throws(() => app.settle(d.version, shownOf(d)), /Số tiền vừa thay đổi/);
+});
+
+/* ---------- Ghi "Đã chuyển" ---------- */
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+test('recording one shown transfer leaves the other transfer and the remainders unchanged', () => {
+  for (const step of [1, 10, 100]) {
+    beforeEachReset();
+    app.saveSettings({ names: ['A', 'B', 'C'], step });
+    const d = addSample();
+    assert.equal(d.result.transfers.length, 2);
+    const [t1, t2] = d.result.transfers;
+    const after = pay(d, t1.from, t1.to, t1.amt);
+    assert.deepEqual(after.result.transfers, [t2]);
+    assert.deepEqual(after.result.newCarry, d.result.newCarry);
+    for (const k of ['total', 'paid', 'owe', 'detail']) assert.deepEqual(after.result[k], d.result[k]);
+    assert.equal(after.result.sent[t1.from], t1.amt);
+    assert.equal(after.result.got[t1.to], t1.amt);
+  }
+});
+
+test('money already transferred is kept when a purchase is added afterwards', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'], step: 1 });
+  app.addItem(item(2, 3000, [true, false, true])); // Chi paid 3,000 for Bình
+  let d = app.addItem(item(0, 2000, [true, false, true])); // An paid 2,000 for Bình
+  assert.deepEqual(d.result.transfers, [
+    { from: 1, to: 2, amt: 3000 },
+    { from: 1, to: 0, amt: 2000 },
+  ]);
+  pay(d, 1, 2, 3000); // Bình pays Chi
+  d = app.addItem(item(0, 900)); // An pays 900 for all three
+  assert.deepEqual(d.result.transfers, [
+    { from: 1, to: 0, amt: 2300 },
+    { from: 2, to: 0, amt: 300 },
+  ]);
+  assert.equal(d.result.total, 5900);
+});
+
+test('a different amount or the wrong person is recorded as it happened and the rest is recomputed', () => {
+  let d = addSample(); // Bạn A → Tôi 1,477; Bạn B → Tôi 327
+  d = pay(d, 1, 0, 1000); // Bạn A paid less
+  assert.deepEqual(d.result.transfers, [
+    { from: 1, to: 0, amt: 477 },
+    { from: 2, to: 0, amt: 327 },
+  ]);
+  d = pay(d, 2, 1, 327); // Bạn B paid Bạn A instead of Tôi
+  assert.deepEqual(d.result.transfers, [{ from: 1, to: 0, amt: 804 }]);
+  assert.deepEqual(d.result.newCarry, [-4, 2, 2]);
+  d = pay(d, 1, 0, 900); // Bạn A overpays by 96
+  assert.deepEqual(d.result.transfers, [{ from: 0, to: 1, amt: 96 }]);
+});
+
+test('undoing a recorded transfer restores what was owed', () => {
+  const d = addSample();
+  const p = pay(d, 1, 0, 1477);
+  const row = p.items.find((it) => it.pay);
+  assert.match(row.id, /^pay:2:1:1477:/);
+  const u = app.deleteItem(row.id);
+  assert.deepEqual(u.result.transfers, d.result.transfers);
+  assert.ok(u.version > p.version);
+});
+
+test('recording a transfer is refused for stale pages, changed numbers and bad input', () => {
+  const d = addSample();
+  const p = pay(d, 1, 0, 1477);
+  // The same page records the same transfer again (double click, or the receiver also pressed it).
+  assert.throws(() => pay(d, 1, 0, 1477), /vừa có người thay đổi/);
+  assert.equal(app.getData().items.filter((it) => it.pay).length, 1);
+  sheets['Cài đặt'].rows[3][1] = 10; // B4 edited by hand
+  assert.throws(() => pay(p, 2, 0, 327), /Số tiền vừa thay đổi/);
+  sheets['Cài đặt'].rows[3][1] = 1;
+  assert.throws(() => app.markPaid(p.version, undefined, { from: 2, to: 0, amt: 327 }), /Số tiền vừa thay đổi/);
+  for (const bad of [
+    { from: 0, to: 0, amt: 5 },
+    { from: 0, to: 3, amt: 5 },
+    { from: 0, to: 1, amt: 0 },
+    { from: 0, to: 1, amt: -5 },
+    { from: 0, to: 1, amt: 1.5 },
+    { from: 0, to: 1, amt: 1e9 + 1 },
+    { from: 0, to: 1, amt: '1e3' },
+  ]) {
+    assert.throws(() => app.markPaid(p.version, shownOf(p), bad));
+  }
+  assert.equal(app.markPaid(p.version, shownOf(p), { from: 2, to: 0, amt: '¥3,27' }).result.transfers.length, 0);
+});
+
+test('settling is refused while transfers remain, even from an old page', () => {
+  const d = addSample();
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Còn 2 lệnh chuyển/);
+  assert.throws(() => app.settle(d.version), /Còn 2 lệnh chuyển/);
+  const p = pay(d, 1, 0, 1477);
+  assert.throws(() => app.settle(p.version, shownOf(p)), /Còn 1 lệnh chuyển/);
+  assert.equal(app.getData().history.length, 0);
+});
+
+test('a transfer row edited by hand, or copied, is an error that blocks settling', () => {
+  const edits = [
+    (r) => (r[4] = 1500), // amount
+    (r) => (r[3] = 3), // sender
+    (r) => (r[7] = true), // a second receiver
+    (r) => (r[5] = false), // no receiver
+    (r) => (r[0] = 'pay:2:2:1477:x'), // receiver = sender
+  ];
+  for (const edit of edits) {
+    beforeEachReset();
+    const p = payAll(addSample());
+    const rows = sheets['Khoản mua'].rows;
+    edit(rows.find((r) => String(r[0]).startsWith('pay:2:1:')));
+    const g = app.getData();
+    assert.equal(g.result.ok, false);
+    assert.throws(() => app.settle(g.version, shownOf(g)));
+    assert.equal(g.history.length, 0, String(p.version));
+  }
+  beforeEachReset();
+  payAll(addSample());
+  const rows = sheets['Khoản mua'].rows;
+  rows.push(rows[rows.length - 1].slice()); // copied row
+  const g = app.getData();
+  assert.equal(g.result.ok, false);
+  assert.match(Object.values(g.result.errors)[0], /trùng/);
+  // The app can't tell which copy is real, so it refuses to delete either; the extra row is removed in the sheet.
+  const copyId = rows[rows.length - 1][0];
+  assert.throws(() => app.deleteItem(copyId), /nhiều dòng/);
+  assert.equal(rows.filter((r) => r[0] === copyId).length, 2);
+  rows.pop();
+  const after = app.getData();
+  assert.equal(after.result.ok, true);
+  assert.equal(after.result.transfers.length, 0);
+  app.settle(after.version, shownOf(after));
+});
+
+test('a copied row edited above the original is never deleted in place of it', () => {
+  const d = app.addItem(item(0, 3000, undefined, 'Gạo'));
+  const rows = sheets['Khoản mua'].rows;
+  const copy = rows[1].slice();
+  copy[2] = 'Thịt';
+  copy[3] = 2;
+  copy[4] = 900;
+  rows.splice(1, 0, copy); // pasted above the original
+  for (const id of [copy[0], rows[2][0]]) assert.throws(() => app.deleteItem(id), /nhiều dòng/);
+  assert.deepEqual(
+    rows.slice(1).map((r) => r[4]),
+    [900, 3000],
+  );
+  assert.equal(app.getData().version, d.version);
+});
+
+test('settling deletes the right rows even if someone inserts a row in the sheet meanwhile', () => {
+  addSample();
+  const s = sheets['Khoản mua'];
+  const del = s.deleteRow.bind(s);
+  let once = true;
+  s.deleteRow = (i) => {
+    del(i);
+    if (once) {
+      once = false;
+      s.rows.splice(1, 0, ['typed-in', '2026-12-02', 'Gõ tay', 1, 500, true, true, true]); // inserted above
+    }
+  };
+  settleAll(app.getData());
+  assert.deepEqual(
+    s.rows.slice(1).map((r) => r[0]),
+    ['typed-in'],
+  );
+  const g = app.getData();
+  assert.equal(g.history.length, 1);
+  assert.equal(g.history[0].n, 3);
+});
+
+test('amounts and people are taken only from digits, never from loose number formats or empty values', () => {
+  for (const a of ['1e3', '0x1F', '0b11', '5.', ' ', '']) assert.throws(() => app.addItem(item(0, a)), String(a));
+  for (const p of [null, '', false, '1.0']) assert.throws(() => app.addItem(item(p, 100)), String(p));
+  const d = app.addItem(item(0, '1,200'));
+  assert.equal(d.items[0].a, 1200);
+  for (const bad of [
+    { from: null, to: 1, amt: 5 },
+    { from: '', to: 1, amt: 5 },
+    { from: 0, to: false, amt: 5 },
+    { from: 0, to: 1, amt: '0x1F' },
+  ]) {
+    assert.throws(() => pay(d, bad.from, bad.to, bad.amt), JSON.stringify(bad));
+  }
+});
+
+test('payer and amount cells edited by hand to something other than a number are errors', () => {
+  for (const edit of [(r) => (r[4] = true), (r) => (r[4] = '1e2'), (r) => (r[3] = true), (r) => (r[3] = '')]) {
+    beforeEachReset();
+    app.addItem(item(0, 300));
+    edit(sheets['Khoản mua'].rows[1]);
+    const g = app.getData();
+    assert.equal(g.result.ok, false);
+    assert.equal(Object.keys(g.result.errors).length, 1);
+  }
+});
+
+test('remainders edited by hand to huge numbers are refused instead of losing precision', () => {
+  app.getData();
+  const st = sheets['Cài đặt'].rows;
+  st[4][1] = 1e17;
+  st[5][1] = -1e17;
+  assert.throws(() => app.getData(), /Phần lẻ/);
+  st[4][1] = 599;
+  st[5][1] = -599;
+  assert.equal(app.getData().carry[0], 599);
+});
+
+test('a page loaded while someone settles is read again inside the lock', () => {
+  addSample();
+  const read = ctx.read_;
+  let first = true;
+  ctx.read_ = () => {
+    const st = read();
+    if (first) {
+      first = false;
+      sheets['Cài đặt'].rows[7][1] = st.version + 1; // a settle finished between the two reads
+    }
+    return st;
+  };
+  const g = app.getData();
+  ctx.read_ = read;
+  assert.equal(g.version, ctx.read_().version);
+});
+
+test('older code reading transfer rows as purchases gets the same balances', () => {
+  const d = payAll(addSample());
+  const p = pay(d, 0, 2, 50); // an extra transfer, so balances are not zero
+  const st = ctx.read_();
+  const asPurchases = plain(ctx.compute_({ ...st, items: st.items.map((it) => ({ ...it, pay: false })) }));
+  for (const k of ['net', 'r', 'newCarry', 'transfers']) assert.deepEqual(asPurchases[k], p.result[k]);
+  assert.notEqual(asPurchases.total, p.result.total); // only the spending figures differ
+});
+
+test('adding purchases is refused once the period is too long to store in one history row', () => {
+  app.getData();
+  const rows = sheets['Khoản mua'].rows;
+  for (let i = 0; ctx.itemsJson_(ctx.read_().items).length <= 40000; i++) {
+    rows.push(['id-x' + i, '2026-12-01', 'x'.repeat(60), 1, 100, true, true, true]);
+  }
+  assert.throws(() => app.addItem(item(0, 100)), /quá dài/);
+  const d = app.getData();
+  assert.equal(d.result.transfers.length, 2);
+  const s = settleAll(d); // recording transfers and settling still work
+  assert.equal(s.items.length, 0);
+});
+
+test('undoing a row that a settle already moved to history is refused, not silently ignored', () => {
+  const d = payAll(addSample());
+  const payId = d.items.find((it) => it.pay).id;
+  settleAll(app.getData());
+  assert.throws(() => app.deleteItem(payId), /không còn trong kỳ hiện tại/);
+  assert.equal(app.getData().history.length, 1);
+});
+
+test('a column inserted or deleted around the use columns stops the app instead of splitting wrongly', () => {
+  const shift = [
+    (r) => r.splice(5, 0, r === sheets['Khoản mua'].rows[0] ? 'Ghi chú' : ''), // inserted before F
+    (r) => r.splice(5, 1), // F deleted
+    (r) => r.splice(6, 0, r === sheets['Khoản mua'].rows[0] ? 'Ghi chú' : ''), // inserted inside F–H
+  ];
+  for (const edit of shift) {
+    beforeEachReset();
+    app.addItem(item(0, 3000));
+    sheets['Khoản mua'].rows.forEach(edit);
+    assert.throws(() => app.getData(), /Cột F–H/);
+  }
+});
+
+test('a renamed settings or purchases tab is not silently recreated once there is history', () => {
+  for (const name of ['Cài đặt', 'Khoản mua']) {
+    beforeEachReset();
+    settleAll(payAll(addSample()));
+    sheets[name + ' (cũ)'] = sheets[name];
+    delete sheets[name];
+    assert.throws(() => app.getData(), /đặt lại đúng tên/);
+    assert.equal(sheets[name], undefined);
+  }
+});
+
+test('blank remainder cells are refused instead of read as zero', () => {
+  settleAll(payAll(addSample()));
+  [4, 5, 6].forEach((i) => (sheets['Cài đặt'].rows[i][1] = ''));
+  assert.throws(() => app.getData(), /Phần lẻ sau/);
+});
+
+test('history stores the amounts the settle used, even if a row was edited while it was stopped', () => {
+  const d = payAll(addSample());
+  const hs = sheets['Lịch sử chốt'];
+  const append = hs.appendRow.bind(hs);
+  hs.appendRow = () => {
+    throw new Error('Exceeded maximum execution time');
+  };
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
+  hs.appendRow = append;
+  sheets['Khoản mua'].rows.find((r) => r[2] === 'Siêu thị')[4] = 9999; // edited by hand meanwhile
+  const g = app.getData();
+  assert.equal(g.history.length, 1);
+  const saved = JSON.parse(hs.rows[1][6]);
+  assert.equal(saved.find((it) => it.w === 'Siêu thị').a, 4280);
+  assert.equal(
+    saved.filter((it) => !it.id.startsWith('pay:')).reduce((t, it) => t + it.a, 0),
+    g.history[0].total,
+  );
+});
+
+test('a stopped settle whose history row is no longer last is not written twice', () => {
+  settleStoppingAfter(0); // history row written, nothing deleted yet
+  const hs = sheets['Lịch sử chốt'];
+  hs.rows.push(['2026-11-01 09:00', 1, 100, 'x', '[0,0,0]', '[0,0,0]', '[]', 'other']); // a row added below it
+  const g = app.getData();
+  assert.equal(hs.rows.length, 3);
+  assert.equal(g.items.length, 0);
+});
+
+test('the three names must be different', () => {
+  assert.throws(() => app.saveSettings({ names: ['An', 'an', 'Chi'] }), /khác nhau/);
+  assert.deepEqual(app.saveSettings({ names: ['An', 'Bình', 'Chi'] }).names, ['An', 'Bình', 'Chi']);
+});
+
+test('amounts sent as arrays or other non-text values are refused', () => {
+  for (const a of [[5], [1, 2], true, {}]) assert.throws(() => app.addItem(item(0, a)), JSON.stringify(a));
 });
