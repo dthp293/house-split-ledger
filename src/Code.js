@@ -97,7 +97,13 @@ function deleteItem(id) {
       throw new Error('ID này nằm ở nhiều dòng (dòng bị chép). Xoá dòng thừa ngay trong sheet "Khoản mua".');
     }
     const removed = deleteRowsById_([String(id)]);
-    if (removed) setVersion_(st.version + 1);
+    // Không còn dòng nào: thường là vừa có người chốt sổ. Báo ra, vì lần chuyển ghi nhầm đã nằm trong lịch sử.
+    if (!removed) {
+      throw new Error(
+        'Dòng này không còn trong kỳ hiện tại (có thể vừa có người chốt sổ). Nếu một lần chuyển đã bị ghi nhầm, hãy ghi một lần chuyển ngược lại ở kỳ này.',
+      );
+    }
+    setVersion_(st.version + 1);
     return pack_(read_());
   });
 }
@@ -145,6 +151,9 @@ function saveSettings(input) {
     const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
     // Tiêu đề cột sẽ trùng tiêu đề kiểu cũ và bị đọc ngược.
+    if (new Set(names.map((n) => n.toLowerCase())).size < 3) {
+      throw new Error('Tên 3 người phải khác nhau, để không nhầm người chuyển và người nhận.');
+    }
     if (names.every((n, i) => n + ' dùng' === OLD_USE_HEADERS[i])) {
       throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
     }
@@ -198,6 +207,8 @@ function settle(expectedVersion, shown) {
     const p = {
       id: Utilities.getUuid(),
       ids: st.items.map((it) => it.id),
+      // Phần tiền của từng dòng lúc chốt, để lịch sử ghi đúng số đã tính kể cả khi ai đó sửa tay giữa chừng.
+      m: st.items.map((it) => [it.p, it.a, it.ex.map((x) => (x ? 1 : 0)).join('')]),
       n: st.items.length - pays.length,
       when: Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm'),
       total: r.total,
@@ -355,6 +366,18 @@ function sheet_(name) {
 
 function setup_() {
   const ss = ss_();
+  // Đã chốt sổ mà mất trang "Cài đặt" hay "Khoản mua" (thường là bị đổi tên): đừng tạo trang mới, vì sẽ mất
+  // phần lẻ hoặc các khoản chưa chốt.
+  const hist0 = ss.getSheetByName(SHEET_HISTORY);
+  if (hist0 && hist0.getLastRow() > 1 && (!ss.getSheetByName(SHEET_SETTINGS) || !ss.getSheetByName(SHEET_ITEMS))) {
+    throw new Error(
+      'Không thấy trang "' +
+        SHEET_SETTINGS +
+        '" hoặc "' +
+        SHEET_ITEMS +
+        '" trong khi đã có lịch sử chốt. Nếu vừa đổi tên trang, hãy đặt lại đúng tên.',
+    );
+  }
   const settings = ss.getSheetByName(SHEET_SETTINGS);
   if (!settings) {
     const s = ss.insertSheet(SHEET_SETTINGS);
@@ -379,6 +402,15 @@ function setup_() {
     s.setFrozenRows(1);
   } else {
     checkHeaders_(items, ITEM_HEADERS, false);
+    // Cột F–H là ô "dùng" của người 1–3. Chèn hay xoá một cột sẽ đẩy chúng lệch đi và chia tiền sai: báo lỗi.
+    const use = items.getRange(1, 6, 1, 4).getValues()[0].map(String);
+    if (!use.slice(0, 3).every((h) => / dùng$/.test(h)) || / dùng$/.test(use[3])) {
+      throw new Error(
+        'Cột F–H của trang "' +
+          SHEET_ITEMS +
+          '" phải là 3 cột "… dùng" của 3 người, và cột I không được là cột "… dùng". Có thể vừa có cột bị chèn hoặc xoá: hãy hoàn tác (Ctrl+Z hoặc Lịch sử phiên bản).',
+      );
+    }
   }
   const history = ss.getSheetByName(SHEET_HISTORY);
   if (!history) {
@@ -417,12 +449,14 @@ function read_() {
     .map((r) => r[0]);
   const names = [0, 1, 2].map((i) => String(sv[i] || 'Người ' + (i + 1)));
   const step = Number(sv[3]);
-  const carry = [4, 5, 6].map((i) => Number(sv[i]));
+  const carry = [4, 5, 6].map((i) => (typeof sv[i] === 'number' ? sv[i] : NaN));
   const version = Number(sv[7]) || 0;
   if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
   // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100 = 600 phần sáu yên); số lớn hơn là bị sửa tay.
   if (!carry.every((c) => Number.isInteger(c) && Math.abs(c) < 6 * 100) || carry[0] + carry[1] + carry[2] !== 0) {
-    throw new Error('Phần lẻ ở trang Cài đặt không hợp lệ: phải là số nguyên nhỏ hơn 600 (¥100) và tổng bằng 0.');
+    throw new Error(
+      'Phần lẻ (B5–B7) ở trang Cài đặt không hợp lệ: phải là 3 số nguyên nhỏ hơn 600 (¥100), tổng bằng 0. Lấy lại số đúng ở cột "Phần lẻ sau" của dòng cuối trang Lịch sử chốt.',
+    );
   }
   const all = rows_(SHEET_ITEMS, 8);
   // Dòng gõ tay không có ID thì app không xoá được khi chốt: báo ra thay vì lặng lẽ bỏ qua.
@@ -574,7 +608,11 @@ function pending_() {
   if (v === '' || v == null) return null;
   const p = safeJson_(v);
   if (!p || !Array.isArray(p.ids) || !Array.isArray(p.carry)) {
-    throw new Error('Ô "' + PENDING_LABEL + '" ở trang Cài đặt bị hỏng. Kiểm tra trang Lịch sử chốt rồi xoá ô đó.');
+    throw new Error(
+      'Ô "' +
+        PENDING_LABEL +
+        '" ở trang Cài đặt bị hỏng. Đừng xoá ngay: khôi phục ô đó bằng Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) để app làm nốt lần chốt.',
+    );
   }
   return p;
 }
@@ -582,10 +620,16 @@ function pending_() {
 // Làm các bước của một lần chốt. Chạy lại nhiều lần vẫn cho cùng kết quả.
 function finishSettle_(p) {
   const hs = sheet_(SHEET_HISTORY);
-  const last = hs.getLastRow();
-  if (!(last > 1 && String(hs.getRange(last, 8).getValue()) === p.id)) {
+  // Tìm mã lần chốt trong cả cột H (không chỉ dòng cuối), phòng khi trang lịch sử bị sắp xếp hay thêm dòng.
+  if (!rows_(SHEET_HISTORY, 8).some((r) => String(r[7]) === p.id)) {
     const ids = new Set(p.ids);
-    const items = read_().items.filter((it) => ids.has(it.id));
+    const money = new Map((p.m || []).map((m, i) => [p.ids[i], m]));
+    const items = read_()
+      .items.filter((it) => ids.has(it.id))
+      .map((it) => {
+        const m = money.get(it.id);
+        return m ? { ...it, p: m[0], a: m[1], ex: m[2].split('').map((x) => x === '1') } : it;
+      });
     hs.appendRow([
       "'" + p.when,
       p.n !== undefined ? p.n : items.length,
@@ -674,7 +718,8 @@ function person_(v) {
 // Số tiền gửi từ trang: chỉ chữ số (cho phép dấu phẩy, khoảng trắng, ¥), để '1e3' hay '0x1F' không thành số khác.
 function amount_(v) {
   if (typeof v === 'number') return v;
-  const raw = String(v).replace(/[,\s¥]/g, '');
+  if (typeof v !== 'string') return NaN;
+  const raw = v.replace(/[,\s¥]/g, '');
   return /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
 }
 
