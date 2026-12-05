@@ -130,8 +130,8 @@ npm run check
 - `npm run lint`: ESLint on `src/Code.js`, the script inside `src/index.html`, and `tests/`.
 - `npm run format:check`: Prettier. Run `npm run format` to fix.
 - `npm test`: runs `tests/*.test.js`:
-  - `code.test.js` runs `src/Code.js` against an in-memory stand-in for Google Sheets: splits, exclusions, input checks, formula text (the stand-in rejects any text Sheets would run as a formula), delete, settle and history, a settle stopped midway, version conflicts, lock failure, settings, rows without an ID, sheets with another layout, and a 300-settlement run against an exact fraction ledger.
-  - `client.test.js` checks that the page script parses, that fractions of a yen are shown correctly, that every value from the sheet goes through `esc()`, and that settling sends the version seen when the confirm box opened.
+  - `code.test.js` runs `src/Code.js` against an in-memory stand-in for Google Sheets: splits, exclusions, input checks, formula text (the stand-in rejects any text Sheets would run as a formula), delete, settle and history, a settle stopped midway, version conflicts, lock failure, settings, rows without an ID, sheets with another layout, use columns named after the people and the conversion of old "không dùng" columns, and a 300-settlement run against an exact fraction ledger.
+  - `client.test.js` checks that the page script parses, that fractions of a yen are shown correctly, that every value from the sheet goes through `esc()`, that settling sends the version seen when the confirm box opened, and that the add form ticks everyone by default.
 
 `.github/workflows/codeql.yml` scans the code on every pull request, every push to `main` and once a week. Dependabot proposes dependency and action updates monthly.
 
