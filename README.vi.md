@@ -11,7 +11,7 @@ Repo này chỉ chứa code, không bao giờ chứa dữ liệu chi tiêu của
 
 ## Cách chia tiền
 
-- Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người cùng dùng; bỏ chọn người nào không dùng món đó.
+- Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người cùng dùng; đánh dấu người nào không dùng món đó.
 - Mọi số tiền được tính bằng số nguyên theo đơn vị ⅙ yên, nên phần như ⅓ hay ⅔ yên được giữ chính xác, không có sai số làm tròn.
 - Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, chọn trong Cài đặt). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn.
 - Với 3 người, mỗi lần chốt cần tối đa 2 lệnh chuyển.
@@ -57,7 +57,7 @@ npm run check   # ESLint, kiểm tra Prettier và chạy test
 
 Các test trong [`tests/`](tests) chạy `src/Code.js` trên một bản giả lập Google Sheets trong bộ nhớ. Trong đó có một lượt chạy 300 lần chốt sổ, so từng phần lẻ với một sổ tính bằng phân số chính xác.
 
-CI chạy các bước kiểm tra này mỗi lần push và mỗi pull request, còn CodeQL quét code để tìm lỗi bảo mật.
+CI chạy các bước kiểm tra này ở mỗi pull request và mỗi lần push lên `main`, còn CodeQL quét code để tìm lỗi bảo mật.
 
 `src/appsscript.json` chỉ cần khi đồng bộ code bằng [clasp](https://github.com/google/clasp). Không commit `.clasp.json`; file này đã có trong `.gitignore`.
 
