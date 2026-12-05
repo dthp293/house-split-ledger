@@ -88,7 +88,8 @@ function addItem(input) {
 function deleteItem(id) {
   return withLock_(() => {
     const st = read_();
-    const removed = deleteRowsById_([String(id)]);
+    // Chỉ xoá một dòng: nếu ID bị trùng (dòng bị chép), xoá hết sẽ mất cả dòng thật.
+    const removed = deleteRowsById_([String(id)], true);
     if (removed) setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -461,16 +462,19 @@ function rows_(name, cols) {
   return n > 0 ? s.getRange(2, 1, n, cols).getValues() : [];
 }
 
-function deleteRowsById_(ids) {
+// onlyOne: xoá một dòng (dòng cuối khớp ID) thay vì mọi dòng khớp.
+function deleteRowsById_(ids, onlyOne) {
   const s = sheet_(SHEET_ITEMS);
   const set = new Set(ids);
   const col = rows_(SHEET_ITEMS, 1);
-  keepSpareRows_(s, col.filter((r) => set.has(String(r[0]))).length);
+  const matches = col.filter((r) => set.has(String(r[0]))).length;
+  keepSpareRows_(s, onlyOne ? Math.min(matches, 1) : matches);
   let removed = 0;
   for (let i = col.length - 1; i >= 0; i--) {
     if (set.has(String(col[i][0]))) {
       s.deleteRow(i + 2);
       removed++;
+      if (onlyOne) break;
     }
   }
   return removed;
