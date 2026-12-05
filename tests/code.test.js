@@ -654,6 +654,13 @@ test('a transfer row edited by hand, or copied, is an error that blocks settling
   const g = app.getData();
   assert.equal(g.result.ok, false);
   assert.match(Object.values(g.result.errors)[0], /trùng/);
+  // Undo on the copy removes one row only; the real transfer stays and settling works again.
+  const copyId = rows[rows.length - 1][0];
+  const after = app.deleteItem(copyId);
+  assert.equal(rows.filter((r) => r[0] === copyId).length, 1);
+  assert.equal(after.result.ok, true);
+  assert.equal(after.result.transfers.length, 0);
+  app.settle(after.version, shownOf(after));
 });
 
 test('older code reading transfer rows as purchases gets the same balances', () => {

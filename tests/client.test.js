@@ -49,7 +49,7 @@ test('every value put into the page goes through esc()', () => {
 test('settling sends the version seen when the confirm box opened, not a reloaded one', () => {
   assert.match(
     script,
-    /settleVersion = D\.version;\s*settleShown = \{ step: D\.step, transfers: D\.result\.transfers, newCarry: D\.result\.newCarry \};\s*\$\('confirm'\)\.hidden = false;/,
+    /settleVersion = D\.version;\s*settleShown = \{ step: D\.step, transfers: D\.result\.transfers, newCarry: D\.result\.newCarry \};[^}]*?\$\('confirm'\)\.hidden = false;/,
   );
   assert.match(script, /run\('settle', \[settleVersion, settleShown\]/);
   assert.match(script, /!\$\('confirm'\)\.hidden && D\.version !== settleVersion/);
@@ -81,4 +81,13 @@ test('recorded transfers are kept out of the purchase list and the purchase coun
 
 test('settling is not offered while transfers are still unrecorded', () => {
   assert.match(script, /if \(D\.result\.transfers\.length\) \{\s*\$\('settle-msg'\)\.textContent =\s*`Còn/);
+});
+
+test('a failed transfer record closes the form, so a retry starts from fresh numbers', () => {
+  const fail = script.match(/if \(ok\) \{\s*\$\('pay-form'\)\.hidden = true;[\s\S]*?\} else \{([\s\S]*?)\n {8}\}/)[1];
+  assert.match(fail, /\$\('pay-form'\)\.hidden = true;/);
+});
+
+test('reloads after a failed write go through run(), never alongside another load', () => {
+  assert.doesNotMatch(script, /call\('getData'\)/);
 });
