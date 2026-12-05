@@ -67,6 +67,10 @@ CI chạy các bước kiểm tra này mỗi lần push và mỗi pull request, 
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
 - Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
 
+## Đóng góp
+
+Commit message, tên nhánh và pull request theo quy ước trong [CONTRIBUTING.md](CONTRIBUTING.md) (tiếng Anh).
+
 ## Bảo mật
 
 Xem [SECURITY.md](SECURITY.md).
