@@ -643,6 +643,8 @@
         const idCount = new Map();
         D.items.forEach((it) => idCount.set(it.id, (idCount.get(it.id) || 0) + 1));
         const dup = (it) => idCount.get(it.id) > 1;
+        // Tổng chi bỏ qua dòng lỗi, nên số khoản cũng vậy.
+        const okBuys = buys.filter((it) => !R.errors[it.id]).length;
         ['p-from', 'p-to'].forEach((id) => {
           const el = $(id),
             v = el.value;
@@ -677,7 +679,7 @@
             : '<p class="note">Chưa có khoản nào. Thêm khoản mua đầu tiên ở dòng dưới.</p>');
         // people
         const totalCard = `<div class="person total"><div class="lbl">Tổng chi chưa chốt</div>
-    <div class="big num">${yen(R.total)}</div><div class="note">${buys.length} khoản</div></div>`;
+    <div class="big num">${yen(R.total)}</div><div class="note">${okBuys} khoản${buys.length > okBuys ? ` (chưa tính ${buys.length - okBuys} dòng lỗi)` : ''}</div></div>`;
         $('people').innerHTML =
           totalCard +
           [0, 1, 2]
@@ -901,8 +903,12 @@
         }
         settleVersion = D.version;
         settleShown = { step: D.step, transfers: D.result.transfers, newCarry: D.result.newCarry };
-        $('confirm-text').textContent = D.items.some((it) => it.pay)
-          ? 'Mọi lần chuyển đã được ghi. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.'
+        // Liệt kê từng lần chuyển để ai bấm chốt cũng thấy được lần nào bị ghi nhầm trước khi chốt.
+        const paid = D.items
+          .filter((it) => it.pay)
+          .map((it) => nm(it.p) + ' → ' + nm(it.ex.indexOf(false)) + ' ' + amt(it.a) + ' (' + it.date + ')');
+        $('confirm-text').textContent = paid.length
+          ? `Các lần chuyển đã ghi: ${paid.join('; ')}. Kiểm tra lại cho đúng tiền đã chuyển thật. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.`
           : 'Kỳ này không ai phải chuyển tiền. Khi chốt, các khoản mua được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.';
         $('confirm').hidden = false;
       };
