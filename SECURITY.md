@@ -10,10 +10,10 @@ Don't open a public issue for a security problem.
 - **Data stays in your own Google Sheet.** This repository and the deployed web app contain no spending data, spreadsheet IDs, URLs or credentials.
 - **Access follows the sheet's sharing.** The web app runs as the person using it (`executeAs: USER_ACCESSING`), so only people the spreadsheet is shared with can use it: editors can read and change the data, and viewers can read it but every change fails. Anyone else who opens the URL gets an error.
 - **Narrow permission.** `@OnlyCurrentDoc` limits the script to the spreadsheet it is attached to.
-- **Server-side checks.** Every write is validated on the server: amounts must be positive whole yen, names and item text have length limits, and the rounding step must be 1, 10 or 100.
+- **Server-side checks.** Every write is validated on the server: amounts must be positive whole yen, names and item text have length limits, the rounding step must be 1, 10 or 100, and a recorded transfer must be between two different people. A transfer row whose ID doesn't match its cells, or a duplicated ID, is treated as an error and blocks settling.
 - **No formula injection.** All text is written to the sheet as plain text, so input such as `=IMPORTXML(...)` is never run as a formula.
 - **No HTML injection.** The page escapes every value that comes from the sheet before showing it.
-- **Safe concurrent use.** Writes take a script lock, and settling is refused if anyone changed the data through the app after the page last loaded. Edits made directly in the sheet (such as the rounding step in B4) don't change the data version, so settling also compares the rounding step, transfers and remainders shown in the confirm box with a fresh calculation and refuses if they differ.
+- **Safe concurrent use.** Writes take a script lock, and settling is refused if anyone changed the data through the app after the page last loaded. Edits made directly in the sheet (such as the rounding step in B4) don't change the data version, so settling also compares the rounding step, transfers and remainders shown in the confirm box with a fresh calculation and refuses if they differ. Recording a transfer (**Đã chuyển**) makes the same checks against the numbers shown when its form opened.
 
 ## Known limits
 
