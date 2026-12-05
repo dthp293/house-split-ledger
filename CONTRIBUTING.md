@@ -1,0 +1,142 @@
+# Contributing conventions
+
+These rules cover commit messages, branch names, pull request titles and pull request descriptions. Write all of them in **English**, even though the app's interface is in Vietnamese.
+
+The README exists in two languages: `README.md` (English, shown on GitHub) and `README.vi.md` (Vietnamese). When one changes, update the other in the same PR.
+
+Never put spending data, spreadsheet IDs, web app URLs or personal email addresses in a commit, a PR or an issue. This repository is public.
+
+## 1. Commit messages
+
+Format, based on [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+<type>(<scope>): <summary>
+
+<body: optional, explains why>
+
+<footer: optional>
+```
+
+### Type
+
+| Type       | Use for                                                                           |
+| ---------- | --------------------------------------------------------------------------------- |
+| `feat`     | New behavior in the app (`src/Code.js`, `src/index.html`)                         |
+| `fix`      | Bug fix in the app                                                                |
+| `test`     | Tests under `tests/`                                                              |
+| `ci`       | GitHub Actions workflows, CodeQL, Dependabot                                      |
+| `chore`    | Repo config, lint and format settings, dependencies, templates                    |
+| `docs`     | README (`README.md` + `README.vi.md`), CONTRIBUTING, SECURITY, code comments only |
+| `refactor` | Code change with no behavior change                                               |
+| `style`    | CSS or formatting only, no behavior change                                        |
+
+### Scope
+
+Optional but recommended. Use the area that changed:
+
+- **App:** `split` (rounding, carry, transfers), `items`, `settle`, `history`, `settings`, `sheet` (sheet layout and storage), `ui`
+- **Other:** `ci`, `deps`, `repo`, `security`
+
+### Summary
+
+- Imperative mood: "add", "fix", "use", not "added" / "fixes".
+- Lowercase first word, no trailing period, at most 72 characters including the prefix.
+- Say what changes for the housemates, not which file was edited.
+
+### Body and footer
+
+- **Body:** explain _why_ when it isn't obvious, for example the cause of a wrong split. Wrap at 72 characters.
+- **Breaking changes:** a change that existing sheets can't read any more (columns, the "Cài đặt" layout, the history JSON) needs a footer `BREAKING CHANGE: <what happens to existing data and how to migrate>`.
+- **AI-assisted commits** end with a `Co-Authored-By:` line.
+
+### One commit per role
+
+Do not put everything in one commit. Split a change by role, in this order:
+
+1. Server code (`src/Code.js`): `feat` / `fix`
+2. Page (`src/index.html`): `feat` / `fix`
+3. Tests (`test`)
+4. CI and repo config (`ci` / `chore`)
+5. Docs (`docs`)
+
+Each commit should leave `npm run check` passing, except a test commit that is meant to show a bug before its fix.
+
+### Examples
+
+```
+feat(split): keep remainders in sixths of a yen
+fix(settle): refuse to settle when the data changed after loading
+feat(ui): show the carried remainder under each transfer
+test(split): compare 300 settlements with an exact fraction ledger
+ci: add CodeQL with the security-extended queries
+chore(deps): bump eslint to 10.16.0
+docs: describe the unverified-app warning in both READMEs
+```
+
+To get this template in your editor when running `git commit`, run once:
+
+```bash
+git config commit.template .gitmessage
+```
+
+## 2. Branch names
+
+`<kind>/<short-kebab-description>`, where kind is one of `feature`, `fix`, `refactor`, `test`, `ci`, `chore`, `docs`.
+
+Examples: `feature/settle-history`, `fix/carry-sign`, `chore/conventions`.
+
+Never commit directly to `main`. Every change goes through a pull request, merged with a merge commit.
+
+## 3. Pull request titles
+
+Same format as a commit message, so the PR list can be sorted by area at a glance:
+
+```
+<type>(<scope>): <summary>
+```
+
+- **Type and scope:** use the same lists as for commits (section 1). Pick the type of the PR's main change, using this priority: `feat` > `fix` > `refactor` > `test` > `ci` > `chore` > `docs` > `style`. The scope names the area most affected.
+- **Summary:** English, imperative, lowercase first word, no trailing period. The whole title is at most 72 characters.
+- **Two independent changes:** join them with `;` rather than "and".
+
+Examples:
+
+- `feat(split): keep remainders exact; round transfers to ¥1, ¥10 or ¥100`
+- `fix(settle): keep the history row when the script stops midway`
+- `chore(repo): add contribution conventions`
+- `chore(deps): bump github/codeql-action to 4.39.5`
+
+## 4. Pull request descriptions
+
+Use the template in `.github/pull_request_template.md`; GitHub fills it in automatically. Sections:
+
+1. **Summary:** 1–3 sentences on what changes for the housemates and why.
+2. **Changes:** grouped by area (Server, Page, Tests, CI, Docs). Name the concrete behavior, not every file.
+3. **Test plan:** `npm run check` plus a checklist of what was actually run, with results. Anything not verified stays unchecked with a short reason. Never check a box for something that wasn't run.
+4. **Notes:** follow-ups, migration steps for existing sheets, or anything the reviewer should know. Optional.
+
+AI-generated descriptions end with the line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+
+## 5. Checks (CI)
+
+Every pull request and every push to `main` runs `.github/workflows/ci.yml`. Run the same locally before opening a PR:
+
+```bash
+npm ci
+npm run check
+```
+
+- `npm run lint`: ESLint on `src/Code.js`, the script inside `src/index.html`, and `tests/`.
+- `npm run format:check`: Prettier. Run `npm run format` to fix.
+- `npm test`: runs `tests/*.test.js`:
+  - `code.test.js` runs `src/Code.js` against an in-memory stand-in for Google Sheets: splits, exclusions, input checks, formula text, delete, settle and history, version conflicts, settings, and a 300-settlement run against an exact fraction ledger.
+  - `client.test.js` checks that the page script parses, that fractions of a yen are shown correctly, and that every value from the sheet goes through `esc()`.
+
+`.github/workflows/codeql.yml` scans the code on every push, every pull request and once a week. Dependabot proposes dependency and action updates monthly.
+
+## 6. Release checklist (in the PR)
+
+- **Sheet layout changed:** add a `BREAKING CHANGE` footer and describe in Notes how to migrate an existing sheet.
+- **Server or page changed:** after merging, paste the new `src/Code.js` / `src/index.html` into the Apps Script editor and deploy a **new version** of the existing deployment, so the URL stays the same.
+- **Money logic changed:** add or update a test in `tests/code.test.js` that pins the new result.

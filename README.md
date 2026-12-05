@@ -69,6 +69,10 @@ CI runs the same checks on every push and pull request, and CodeQL scans the cod
 - Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Google Sheets' own version history (File → Version history) records every change as well.
 - Keep the web app URL, the spreadsheet ID and any spending data out of this repository.
 
+## Contributing
+
+Commit messages, branch names and pull requests follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Security
 
 See [SECURITY.md](SECURITY.md).
