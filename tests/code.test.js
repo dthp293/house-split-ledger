@@ -8,15 +8,24 @@ const vm = require('node:vm');
 
 const CODE = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8');
 
-// Sheets shows text written with a leading apostrophe without the apostrophe.
-function cell(v) {
+const cell = (v) => (v === undefined || v === null ? '' : v);
+
+// Like Sheets: text with a leading apostrophe is stored without it, and text starting with
+// = + - @ would become a formula, which the app must never write.
+function write(v) {
   if (typeof v === 'string' && v.startsWith("'")) return v.slice(1);
-  return v === undefined || v === null ? '' : v;
+  if (typeof v === 'string' && /^[=+\-@]/.test(v)) throw new Error('would run as a formula: ' + v);
+  return cell(v);
 }
 
 class FakeSheet {
-  constructor() {
+  constructor(name) {
+    this.name = name;
     this.rows = [];
+    this.failDeleteAfter = Infinity; // simulate Google stopping the script during a settle
+  }
+  getName() {
+    return this.name;
   }
   getLastRow() {
     return this.rows.length;
@@ -37,19 +46,23 @@ class FakeSheet {
         values.forEach((row, i) => {
           rows[r - 1 + i] = rows[r - 1 + i] || [];
           row.forEach((x, j) => {
-            rows[r - 1 + i][c - 1 + j] = cell(x);
+            rows[r - 1 + i][c - 1 + j] = write(x);
           });
         });
       },
       setValue(x) {
         this.setValues([[x]]);
       },
+      getValue() {
+        return this.getValues()[0][0];
+      },
     };
   }
   appendRow(row) {
-    this.rows.push(row.map(cell));
+    this.rows.push(row.map(write));
   }
   deleteRow(i) {
+    if (this.failDeleteAfter-- <= 0) throw new Error('Exceeded maximum execution time');
     this.rows.splice(i - 1, 1);
   }
   setFrozenRows() {}
@@ -57,16 +70,17 @@ class FakeSheet {
 
 let app;
 let sheets;
+let ctx;
 
 beforeEach(() => {
   sheets = {};
   let uid = 0;
   const spreadsheet = {
     getSheetByName: (n) => sheets[n] || null,
-    insertSheet: (n) => (sheets[n] = new FakeSheet()),
+    insertSheet: (n) => (sheets[n] = new FakeSheet(n)),
     getSpreadsheetTimeZone: () => 'Asia/Tokyo',
   };
-  const ctx = {
+  ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
@@ -130,10 +144,18 @@ test('rejects invalid items', () => {
 });
 
 test('stores text as text so Sheets never runs it as a formula', () => {
+  // The fake sheet throws if any of this is written without a leading apostrophe.
+  app.saveSettings({ names: ['=A1', '+1', '@x'], step: 1 });
   app.addItem(item(0, 600, undefined, '=IMPORTXML("http://x","//a")'));
-  const stored = sheets['Khoản mua'].rows[1][2];
-  assert.equal(stored, '=IMPORTXML("http://x","//a")');
-  assert.equal(app.getData().items[0].w, '=IMPORTXML("http://x","//a")');
+  app.addItem(item(1, 300, undefined, '-SUM(1)'));
+  const d = app.getData();
+  assert.deepEqual(d.names, ['=A1', '+1', '@x']);
+  assert.deepEqual(
+    d.items.map((i) => i.w),
+    ['=IMPORTXML("http://x","//a")', '-SUM(1)'],
+  );
+  const s = app.settle(d.version); // history text starts with the name "@x"
+  assert.equal(s.history[0].tx, '@x → =A1 ¥300');
 });
 
 test('deletes one item by id', () => {
