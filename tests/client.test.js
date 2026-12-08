@@ -150,3 +150,34 @@ test('each person gets a toggle list of the purchases, with the ones they do not
   assert.match(script, /const openDetail = new Set\(\[\.\.\.\$\('detail'\)\.querySelectorAll\('details\[open\]'\)\]/);
   assert.match(html, /\.ditem\.off \.t,[\s\S]*?text-decoration: line-through;/);
 });
+
+test('required fields are marked and checked before anything is sent', () => {
+  for (const id of ['f-w', 'f-a', 'f-date', 'r-date', 'p-amt', 'p-date', 's-n0', 's-n1', 's-n2']) {
+    assert.match(html, new RegExp('id="' + id + '"[^>]*\\brequired\\b'), id + ' is required');
+  }
+  assert.match(html, /\.tried input:invalid/);
+  assert.match(script, /if \(!\$\('f-date'\)\.value\) \{\s*\$\('f-msg'\)\.textContent = 'Chọn ngày mua\.';/);
+  assert.match(script, /if \(!\$\('p-date'\)\.value\) \{\s*\$\('p-msg'\)\.textContent = 'Chọn ngày chuyển\.';/);
+});
+
+test('the tax field accepts whole percentages and the page previews the amount rounded down', () => {
+  const fns = new Function(
+    script.match(/const yen = [^;]*;/)[0] +
+      script.match(/const money = \(v\) => \{[\s\S]*?\n {6}\};/)[0] +
+      script.match(/const taxOf = \(v\) => \{[\s\S]*?\n {6}\};/)[0] +
+      'return { money, taxOf };',
+  )();
+  assert.equal(fns.money('¥1,234'), 1234);
+  assert.ok(Number.isNaN(fns.money('0')));
+  assert.equal(fns.taxOf(''), 0);
+  assert.equal(fns.taxOf(' 8 '), 8);
+  for (const v of ['8.5', '-1', '101', 'x']) assert.ok(Number.isNaN(fns.taxOf(v)), v);
+  assert.match(script, /yen\(a \+ Math\.floor\(\(a \* tax\) \/ 100\)\) \+ ' sau thuế'/);
+  assert.match(script, /run\('addItem', \[\{ date: \$\('f-date'\)\.value, w, p: \+\$\('f-p'\)\.value, a, tax, ex \}\]/);
+});
+
+test('a receipt sends every line with its tax rate and only the taxes edited to match the receipt', () => {
+  assert.match(script, /lines: lines\.map\(\(l\) => \(\{ w: l\.w, a: l\.a, tax: l\.rate, ex: l\.ex \}\)\)/);
+  assert.match(script, /if \(el\.dataset\.rate in rTaxEdited\) taxes\[el\.dataset\.rate\] = v;/);
+  assert.match(script, /run\(\s*'addReceipt'/);
+});

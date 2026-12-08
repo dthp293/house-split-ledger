@@ -115,6 +115,17 @@ class FakeSheet {
       },
     };
   }
+  getProtections(type) {
+    assert.equal(type, 'SHEET');
+    return this.protections || [];
+  }
+  protect() {
+    const pr = { warningOnly: false, description: '' };
+    pr.setDescription = (d) => ((pr.description = d), pr);
+    pr.setWarningOnly = (w) => ((pr.warningOnly = w), pr);
+    this.protections = (this.protections || []).concat([pr]);
+    return pr;
+  }
   setName(n) {
     assert.ok(!this.book[n], 'a sheet named ' + n + ' already exists');
     delete this.book[this.name];
@@ -146,6 +157,7 @@ function beforeEachReset() {
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
       newDataValidation: () => ({ requireCheckbox: () => ({ build: () => 'checkbox' }) }),
+      ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
@@ -155,7 +167,7 @@ function beforeEachReset() {
   vm.runInContext(CODE, ctx);
   // google.script.run passes results to the page as JSON, so the tests do the same.
   app = {};
-  for (const name of ['getData', 'addItem', 'deleteItem', 'saveSettings', 'settle', 'markPaid']) {
+  for (const name of ['getData', 'addItem', 'addReceipt', 'deleteItem', 'saveSettings', 'settle', 'markPaid']) {
     app[name] = (...args) => JSON.parse(JSON.stringify(ctx[name](...args)));
   }
 }
@@ -1068,4 +1080,133 @@ test('a settle stopped before the spending sheets are written still writes them'
   assert.equal(sheets['Cài đặt'].rows[9][1], '');
   assert.deepEqual(personRows('Chi')[4], ['2026-12-01', 'Nước', 'An', 300, 3, '¥100']);
   assert.equal(app.getData().history.length, 1);
+});
+
+test('a purchase with a tax rate stores the amount with tax, rounded down, and notes the price before tax', () => {
+  const d = app.addItem({ ...item(0, '1,234', undefined, 'Gạo'), tax: '8' });
+  assert.deepEqual(
+    d.items.map((it) => [it.w, it.a]),
+    [['Gạo (¥1,234 + 8%: ¥98)', 1332]], // 1,234 × 8% = 98.72
+  );
+  const same = app.addItem({ ...item(0, 500, undefined, 'Sữa'), tax: '' });
+  assert.deepEqual(same.items[1].w, 'Sữa');
+  assert.equal(same.items[1].a, 500);
+  assert.equal(app.addItem({ ...item(0, 500), tax: 0 }).items[2].a, 500);
+});
+
+test('tax rates must be whole percentages from 0 to 100, and a refused one writes nothing', () => {
+  const before = app.getData();
+  for (const tax of ['8.5', '-1', '101', 'abc', 1.5, [8], true]) {
+    assert.throws(() => app.addItem({ ...item(0, 100), tax }), /Thuế phải là số nguyên/, String(tax));
+  }
+  assert.equal(app.getData().version, before.version);
+  assert.equal(sheets['Khoản mua'].rows.length, 1);
+});
+
+const receipt = (lines, taxes) =>
+  app.addReceipt({ date: '2026-12-07', p: 1, taxes, lines: lines.map(([w, a, tax, ex]) => ({ w, a, tax, ex })) });
+
+test('a receipt taxes each rate once on its total and splits it so the items add up to the receipt', () => {
+  const before = app.getData();
+  const d = receipt([
+    ['Bánh A', 112, 8, [false, false, false]],
+    ['Bánh B', 112, 8, [false, true, true]],
+    ['Nước giặt', 437, 10, [true, false, false]],
+    ['Túi', 5, '', [false, false, false]],
+  ]);
+  // 8%: (112 + 112) × 8% = 17.92 → ¥17, not ¥8 + ¥8 = ¥16 from each item rounded alone.
+  assert.deepEqual(
+    d.items.map((it) => [it.w, it.a, it.p, it.date, it.ex]),
+    [
+      ['Bánh A (¥112 + 8%: ¥9)', 121, 1, '2026-12-07', [false, false, false]],
+      ['Bánh B (¥112 + 8%: ¥8)', 120, 1, '2026-12-07', [false, true, true]],
+      ['Nước giặt (¥437 + 10%: ¥43)', 480, 1, '2026-12-07', [true, false, false]],
+      ['Túi', 5, 1, '2026-12-07', [false, false, false]],
+    ],
+  );
+  assert.equal(d.result.total, 121 + 120 + 480 + 5);
+  assert.equal(d.version, before.version + 1); // one write for the whole receipt
+  assert.equal(new Set(d.items.map((it) => it.id)).size, 4);
+  for (let r = 2; r <= 5; r++) assert.ok(sheets['Khoản mua'].checkboxRows.has(r));
+});
+
+test('the tax printed on the receipt can replace the computed one when it is close', () => {
+  const lines = [
+    ['A', 112, 8, [false, false, false]],
+    ['B', 112, 8, [false, false, false]],
+  ];
+  const d = receipt(lines, { 8: '18' }); // a shop that rounds up
+  assert.deepEqual(
+    d.items.map((it) => it.a),
+    [121, 121],
+  );
+  const v = d.version;
+  assert.throws(() => receipt(lines, { 8: 50 }), /Thuế 8% trên hoá đơn phải gần ¥17/);
+  assert.throws(() => receipt(lines, { 10: 5 }), /không có món nào chịu mức thuế đó/);
+  assert.throws(() => receipt(lines, { 8: '1.5' }), /phải gần/);
+  assert.throws(() => receipt(lines, [17]), /Thuế trên hoá đơn không hợp lệ/);
+  assert.equal(app.getData().version, v);
+  assert.equal(app.getData().items.length, 2);
+});
+
+test('a receipt with a bad line is refused as a whole and says which line', () => {
+  assert.throws(
+    () =>
+      receipt([
+        ['A', 100, 8, [false, false, false]],
+        ['B', 100, 8, [true, true, true]],
+      ]),
+    /Món 2: Phải có ít nhất 1 người dùng/,
+  );
+  assert.throws(() => receipt([['A', 'x', 8, [false, false, false]]]), /Món 1: Số tiền/);
+  assert.throws(() => receipt([['', 100, 8, [false, false, false]]]), /Món 1: Món \/ nơi mua/);
+  assert.throws(() => receipt([]), /từ 1 đến 30 món/);
+  assert.throws(() => receipt(Array.from({ length: 31 }, () => ['A', 1, '', [false, false, false]])), /từ 1 đến 30/);
+  assert.throws(() => app.addReceipt({ p: 0, lines: 'x' }), /Dữ liệu hoá đơn không hợp lệ/);
+  assert.throws(() => receipt([['A', 10000001, 8, [false, false, false]]]), /tối đa ¥10,000,000/);
+  assert.equal(app.getData().items.length, 0);
+});
+
+test('over many random receipts the item taxes always add up to the receipt tax for each rate', () => {
+  let seed = 7;
+  const rnd = (n) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
+  for (let round = 0; round < 200; round++) {
+    beforeEachReset();
+    const n = 1 + rnd(8);
+    const lines = Array.from({ length: n }, (_, k) => [
+      'M' + k,
+      1 + rnd(5000),
+      [0, 8, 10, 5][rnd(4)],
+      [false, false, false],
+    ]);
+    const d = receipt(lines);
+    for (const rate of [5, 8, 10]) {
+      const idx = lines.map((l, k) => k).filter((k) => lines[k][2] === rate);
+      const sum = idx.reduce((t, k) => t + lines[k][1], 0);
+      const taxes = idx.map((k) => d.items[k].a - lines[k][1]);
+      assert.equal(
+        taxes.reduce((t, x) => t + x, 0),
+        Math.floor((sum * rate) / 100),
+      );
+      // Each item's tax is within ¥1 of its exact share.
+      idx.forEach((k, j) => assert.ok(Math.abs(taxes[j] - (lines[k][1] * Math.floor((sum * rate) / 100)) / sum) < 1));
+    }
+    lines.forEach((l, k) => {
+      if (!l[2]) assert.equal(d.items[k].a, l[1]);
+    });
+  }
+});
+
+test('every sheet of the app gets a warning-only protection once, and existing protections are kept', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  sheets['Lịch sử chốt'].protections = [{ warningOnly: false, description: 'của chủ sheet' }];
+  app.addItem(item(0, 100));
+  app.addItem(item(0, 100));
+  for (const name of ['Khoản mua', 'Cài đặt', 'Chi tiêu - An', 'Chi tiêu - Bình', 'Chi tiêu - Chi']) {
+    const pr = sheets[name].protections;
+    assert.equal(pr.length, 1, name);
+    assert.equal(pr[0].warningOnly, true, name);
+    assert.match(pr[0].description, /web app/);
+  }
+  assert.deepEqual(sheets['Lịch sử chốt'].protections, [{ warningOnly: false, description: 'của chủ sheet' }]);
 });

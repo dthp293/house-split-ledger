@@ -67,9 +67,12 @@ Code from before the **Đã chuyển** button reads recorded transfers as purcha
 
 ## Using the app
 
-Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit.
+Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit. The app puts a warning-only protection on each of its sheets, so editing one by hand first asks for confirmation. It can't lock them completely: the app runs as whoever uses it, so everyone who uses it needs edit access. A sheet that already has a protection keeps it.
 
-1. **Add a purchase** under **Khoản mua chưa chốt** (unsettled purchases): pick the date, type what was bought or where, choose who paid, enter the amount in whole yen and untick anyone who doesn't use it. Press **Thêm** (Add).
+Fields marked **\*** are required; the page says what is missing and outlines the empty field in red.
+
+1. **Add a purchase** under **Khoản mua chưa chốt** (unsettled purchases): pick the date, type what was bought or where, choose who paid, enter the amount in whole yen and untick anyone who doesn't use it. If the price doesn't include tax, enter the rate in **Thuế %** (tax %, a whole number such as 8 or 10); the page shows the amount with tax, rounded down, and the item name gets a note such as `(¥1,234 + 8%: ¥98)`. Press **Thêm** (Add).
+   - **Nhập cả hoá đơn…** (enter a whole receipt) adds several items from one receipt at once, with one date and payer. Enter each item's price before tax, its tax rate (empty means tax included) and who uses it. Like Japanese receipts, tax is worked out once per rate on the total of that rate and rounded down, then split across the items in proportion to their prices, so the items always add up to the receipt. If the receipt prints a different tax (a shop that rounds up, for example), change the tax for that rate; it must be close to the computed one. Each item is saved as its own row with the tax included.
 2. **Delete a wrong purchase** with **✕** on its row, then **Xoá** (Delete) to confirm. Once a period is settled, its purchases can no longer be deleted.
 3. **Check the result** under **Kết quả** (Result): each person's balance, and the transfers needed to even up. **Chi tiết từng người** (details per person) has one list per person that opens on a click: every purchase of the period with that person's share, and the ones they don't use struck through.
 4. **Record each transfer** after sending the money: press **Đã chuyển** (paid) next to it, change the amount if a different amount was sent, and press **Ghi đã chuyển** (record). A transfer that isn't in the list, such as one sent to the wrong person, goes through **Ghi một lần chuyển khác…** (record another transfer). Recorded transfers are listed under **Đã chuyển kỳ này** (paid this period); **Hoàn tác** (undo) removes a wrong one.

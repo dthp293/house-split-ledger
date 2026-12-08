@@ -201,6 +201,40 @@
       .add-row .c-x button {
         width: 100%;
       }
+      .req {
+        color: var(--bad);
+      }
+      /* Sau khi bấm lưu mà còn thiếu: viền đỏ ở ô bắt buộc chưa điền. */
+      .tried input:invalid,
+      .tried select:invalid,
+      input.bad {
+        border-color: var(--bad);
+        outline-color: var(--bad);
+      }
+      input.tax {
+        width: 4.5rem;
+      }
+      .receipt .r-line {
+        display: grid;
+        grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.2fr) 4.5rem minmax(0, 2fr) auto;
+        gap: 8px;
+        align-items: center;
+        padding: 4px 0;
+      }
+      .receipt .r-tax {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        font-size: 13px;
+        padding: 2px 0;
+      }
+      .receipt .r-tax input {
+        width: 6rem;
+      }
+      #r-total {
+        font-weight: 600;
+      }
       .add-meta {
         display: flex;
         align-items: center;
@@ -453,6 +487,13 @@
         .c-x {
           grid-area: x;
         }
+        .receipt .r-line {
+          grid-template-columns: minmax(0, 1fr) 4.5rem;
+          border-bottom: 1px solid var(--line);
+        }
+        .receipt .r-line .r-w {
+          grid-column: 1 / -1;
+        }
         .dgrid {
           grid-template-columns: minmax(0, 1fr) auto auto;
           grid-template-areas: 'w w s' 'p a n';
@@ -526,8 +567,9 @@
                   type="text"
                   id="f-w"
                   maxlength="100"
-                  placeholder="Món / nơi mua mới"
-                  aria-label="Món / nơi mua"
+                  required
+                  placeholder="Món / nơi mua mới *"
+                  aria-label="Món / nơi mua (bắt buộc)"
                 />
                 <select class="c-p" id="f-p" aria-label="Ai trả"></select>
                 <input
@@ -535,16 +577,53 @@
                   type="text"
                   id="f-a"
                   inputmode="numeric"
-                  placeholder="Số tiền ¥"
-                  aria-label="Số tiền (¥)"
+                  required
+                  placeholder="Số tiền ¥ *"
+                  aria-label="Số tiền (¥, bắt buộc)"
                 />
                 <div class="c-u" id="f-use" role="group" aria-label="Ai dùng chung"></div>
                 <div class="c-x"><button type="submit" class="primary" id="f-submit">Thêm</button></div>
               </div>
               <div class="add-meta">
-                <label>Ngày <input type="date" id="f-date" /></label>
-                <span class="note">Chia đều cho những người được đánh dấu.</span>
-                <span id="f-msg" class="err"></span>
+                <label>Ngày <span class="req">*</span> <input type="date" id="f-date" required /></label>
+                <label
+                  >Thuế %
+                  <input
+                    type="text"
+                    id="f-tax"
+                    class="tax num"
+                    inputmode="numeric"
+                    maxlength="3"
+                    placeholder="đã gồm"
+                    aria-label="Thuế (%), bỏ trống nếu số tiền đã gồm thuế"
+                /></label>
+                <span id="f-total" class="note num"></span>
+                <span class="note">Chia đều cho những người được đánh dấu. <span class="req">*</span> bắt buộc.</span>
+                <button type="button" id="r-open">Nhập cả hoá đơn…</button>
+                <span id="f-msg" class="err"></span><span id="f-ok" class="note"></span>
+              </div>
+            </form>
+            <form id="receipt-form" class="confirm receipt" novalidate hidden aria-label="Nhập cả hoá đơn">
+              <div class="lbl">Nhập cả hoá đơn</div>
+              <p class="note">
+                Nhập giá trước thuế và thuế % của từng món. Thuế được tính một lần cho mỗi mức trên tổng các món (bỏ
+                phần lẻ) rồi chia cho từng món, nên tổng khớp với hoá đơn. Hoá đơn in số thuế khác thì sửa ở ô thuế bên
+                dưới.
+              </p>
+              <div class="pay-row">
+                <label>Ngày <span class="req">*</span> <input type="date" id="r-date" required /></label>
+                <label
+                  >Ai trả <span class="req">*</span>
+                  <select id="r-p" required></select
+                ></label>
+              </div>
+              <div id="r-lines"></div>
+              <div class="actions"><button type="button" id="r-add">+ Thêm món</button></div>
+              <div id="r-taxes"></div>
+              <div id="r-total" class="num"></div>
+              <div class="actions">
+                <button type="submit" class="primary" id="r-submit">Lưu hoá đơn</button
+                ><button type="button" id="r-cancel">Huỷ</button><span id="r-msg" class="err"></span>
               </div>
             </form>
           </div>
@@ -566,10 +645,11 @@
                   type="text"
                   id="p-amt"
                   inputmode="numeric"
-                  placeholder="Số tiền"
-                  aria-label="Số tiền đã chuyển"
+                  required
+                  placeholder="Số tiền *"
+                  aria-label="Số tiền đã chuyển (bắt buộc)"
                 />
-                <input type="date" id="p-date" aria-label="Ngày chuyển" />
+                <input type="date" id="p-date" required aria-label="Ngày chuyển (bắt buộc)" />
               </div>
               <p class="note">Chuyển số khác thì sửa cho đúng số thật.</p>
               <p id="p-warn" class="note"></p>
@@ -612,9 +692,18 @@
             <summary>Cài đặt</summary>
             <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
               <div class="names">
-                <label><span class="lbl">Người 1</span><input type="text" id="s-n0" maxlength="30" /></label>
-                <label><span class="lbl">Người 2</span><input type="text" id="s-n1" maxlength="30" /></label>
-                <label><span class="lbl">Người 3</span><input type="text" id="s-n2" maxlength="30" /></label>
+                <label
+                  ><span class="lbl">Người 1 <span class="req">*</span></span
+                  ><input type="text" id="s-n0" maxlength="30" required
+                /></label>
+                <label
+                  ><span class="lbl">Người 2 <span class="req">*</span></span
+                  ><input type="text" id="s-n1" maxlength="30" required
+                /></label>
+                <label
+                  ><span class="lbl">Người 3 <span class="req">*</span></span
+                  ><input type="text" id="s-n2" maxlength="30" required
+                /></label>
               </div>
               <div class="actions"><button id="s-save">Lưu cài đặt</button><span id="s-msg" class="note"></span></div>
             </div>
@@ -653,6 +742,17 @@
           runner[fn](...args);
         });
       }
+      // Số tiền nhập tay: bỏ dấu phẩy, khoảng trắng và ¥. Trả về số nguyên dương hoặc NaN.
+      const money = (v) => {
+        const raw = String(v).replace(/[,\s¥]/g, '');
+        return /^\d+$/.test(raw) && +raw > 0 ? +raw : NaN;
+      };
+      // Thuế %: bỏ trống là 0 (đã gồm thuế); chỉ nhận số nguyên 0–100.
+      const taxOf = (v) => {
+        const raw = String(v).trim();
+        if (raw === '') return 0;
+        return /^\d{1,3}$/.test(raw) && +raw <= 100 ? +raw : NaN;
+      };
       const msgOf = (e) => (e && e.message ? e.message.replace(/^Error:\s*/, '') : 'Có lỗi xảy ra. Thử tải lại trang.');
 
       let D = null,
@@ -740,7 +840,7 @@
         const dup = (it) => idCount.get(it.id) > 1;
         // Tổng chi bỏ qua dòng lỗi, nên số khoản cũng vậy.
         const okBuys = buys.filter((it) => !R.errors[it.id]).length;
-        ['p-from', 'p-to'].forEach((id) => {
+        ['p-from', 'p-to', 'r-p'].forEach((id) => {
           const el = $(id),
             v = el.value;
           el.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
@@ -856,6 +956,11 @@
               )
               .join('')
           : '<p class="note">Chưa chốt sổ lần nào.</p>';
+        document.querySelectorAll('#r-lines .r-line').forEach((row) =>
+          row.querySelectorAll('.r-nm').forEach((el, i) => {
+            el.textContent = nm(i);
+          }),
+        );
         // settings: không ghi đè tên đang gõ dở (kể cả ô đã rời khỏi) cho tới khi lưu xong
         [0, 1, 2].forEach((i) => {
           const el = $('s-n' + i);
@@ -867,17 +972,30 @@
       $('add-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const w = $('f-w').value.trim(),
-          aRaw = $('f-a').value.replace(/[,\s¥]/g, ''),
+          a = money($('f-a').value),
+          tax = taxOf($('f-tax').value),
           ex = [0, 1, 2].map((i) => !$('f-use' + i).checked);
         $('f-msg').textContent = '';
+        $('f-ok').textContent = '';
+        $('add-form').classList.add('tried');
         if (!w) {
           $('f-msg').textContent = 'Nhập món hoặc nơi mua.';
           $('f-w').focus();
           return;
         }
-        if (!/^\d+$/.test(aRaw) || +aRaw <= 0) {
+        if (!a) {
           $('f-msg').textContent = 'Số tiền phải là số nguyên dương, ví dụ 1200.';
           $('f-a').focus();
+          return;
+        }
+        if (Number.isNaN(tax)) {
+          $('f-msg').textContent = 'Thuế phải là số nguyên từ 0 đến 100 (%), hoặc bỏ trống nếu đã gồm thuế.';
+          $('f-tax').focus();
+          return;
+        }
+        if (!$('f-date').value) {
+          $('f-msg').textContent = 'Chọn ngày mua.';
+          $('f-date').focus();
           return;
         }
         if (ex.every(Boolean)) {
@@ -886,21 +1004,214 @@
         }
         $('f-submit').disabled = true;
         $('f-submit').textContent = 'Đang lưu…';
-        const ok = await run('addItem', [{ date: $('f-date').value, w, p: +$('f-p').value, a: +aRaw, ex }], $('f-msg'));
+        const ok = await run('addItem', [{ date: $('f-date').value, w, p: +$('f-p').value, a, tax, ex }], $('f-msg'));
         $('f-submit').disabled = false;
         $('f-submit').textContent = 'Thêm';
         if (ok) {
+          $('add-form').classList.remove('tried');
           $('f-w').value = '';
           $('f-a').value = '';
+          $('f-total').textContent = '';
           [0, 1, 2].forEach((i) => ($('f-use' + i).checked = true));
           $('f-w').focus();
         }
       });
-      ['f-w', 'f-a'].forEach((id) =>
+      // Xem trước số sau thuế (bỏ phần lẻ); server tính lại khi lưu.
+      function fTotal() {
+        const a = money($('f-a').value),
+          tax = taxOf($('f-tax').value);
+        $('f-tax').classList.toggle('bad', Number.isNaN(tax));
+        $('f-total').textContent = a && tax ? '= ' + yen(a + Math.floor((a * tax) / 100)) + ' sau thuế' : '';
+      }
+      ['f-w', 'f-a', 'f-tax'].forEach((id) =>
         $(id).addEventListener('input', () => {
           $('f-msg').textContent = '';
+          $('f-ok').textContent = '';
+          fTotal();
         }),
       );
+
+      /* ---------- Nhập cả hoá đơn ---------- */
+      // Thuế người dùng tự sửa theo số in trên hoá đơn, theo từng mức (giữ lại khi thêm hay sửa món).
+      let rTaxEdited = {};
+      function rAddLine() {
+        const prev = [...document.querySelectorAll('#r-lines .r-t')].pop();
+        const row = document.createElement('div');
+        row.className = 'r-line';
+        row.innerHTML =
+          '<input type="text" class="r-w" maxlength="100" required placeholder="Món *" aria-label="Món (bắt buộc)">' +
+          '<input type="text" class="r-a num" inputmode="numeric" required placeholder="Giá trước thuế ¥ *" aria-label="Giá trước thuế (¥, bắt buộc)">' +
+          '<input type="text" class="r-t tax num" inputmode="numeric" maxlength="3" placeholder="Thuế %" aria-label="Thuế (%)" value="' +
+          esc(prev ? prev.value : '8') +
+          '">' +
+          '<span class="r-use chips">' +
+          [0, 1, 2]
+            .map(
+              (i) =>
+                '<label class="chk"><input type="checkbox" class="r-u" checked><span class="r-nm">' +
+                esc(nm(i)) +
+                '</span></label>',
+            )
+            .join('') +
+          '</span><button type="button" class="r-del" aria-label="Bỏ món này">✕</button>';
+        $('r-lines').appendChild(row);
+        rUpdate();
+        return row;
+      }
+      function rLines() {
+        return [...document.querySelectorAll('#r-lines .r-line')].map((row) => ({
+          row,
+          w: row.querySelector('.r-w').value.trim(),
+          a: money(row.querySelector('.r-a').value),
+          rate: taxOf(row.querySelector('.r-t').value),
+          ex: [...row.querySelectorAll('.r-u')].map((c) => !c.checked),
+        }));
+      }
+      // Tổng trước thuế theo từng mức thuế, chỉ tính các món đã nhập đúng.
+      function rSums() {
+        const sums = new Map();
+        rLines().forEach((l) => {
+          if (l.a && l.rate) sums.set(l.rate, (sums.get(l.rate) || 0) + l.a);
+        });
+        return new Map([...sums].sort((x, y) => x[0] - y[0]));
+      }
+      // Vẽ lại ô thuế của từng mức (chỉ khi các món đổi, để không mất chỗ đang gõ trong ô thuế).
+      function rUpdate() {
+        const sums = rSums();
+        Object.keys(rTaxEdited).forEach((k) => {
+          if (!sums.has(+k)) delete rTaxEdited[k];
+        });
+        $('r-taxes').innerHTML = [...sums]
+          .map(([rate, sum]) => {
+            const auto = Math.floor((sum * rate) / 100);
+            const v = rTaxEdited[rate] ?? String(auto);
+            return (
+              '<label class="r-tax">Thuế ' +
+              rate +
+              '% trên ' +
+              yen(sum) +
+              ' <input type="text" class="r-tx num" inputmode="numeric" data-rate="' +
+              rate +
+              '" value="' +
+              esc(v) +
+              '" aria-label="Thuế ' +
+              rate +
+              '% trên hoá đơn (¥)"><span class="note">tính ra ' +
+              yen(auto) +
+              '</span></label>'
+            );
+          })
+          .join('');
+        rTotal();
+      }
+      function rTotal() {
+        let pre = 0,
+          tax = 0;
+        rLines().forEach((l) => {
+          if (l.a) pre += l.a;
+        });
+        document.querySelectorAll('#r-taxes .r-tx').forEach((el) => {
+          const v = String(el.value).replace(/[,\s¥]/g, '');
+          const ok = /^\d+$/.test(v);
+          el.classList.toggle('bad', !ok);
+          if (ok) tax += +v;
+        });
+        $('r-total').textContent = pre
+          ? 'Tổng hoá đơn: ' + yen(pre + tax) + ' (trước thuế ' + yen(pre) + ', thuế ' + yen(tax) + ')'
+          : '';
+      }
+      function rReset() {
+        rTaxEdited = {};
+        $('r-lines').innerHTML = '';
+        $('r-msg').textContent = '';
+        $('receipt-form').classList.remove('tried');
+        rAddLine();
+      }
+      $('r-open').onclick = () => {
+        if (!$('receipt-form').hidden) return;
+        $('r-date').value = $('f-date').value || today();
+        $('r-p').value = $('f-p').value;
+        rReset();
+        $('receipt-form').hidden = false;
+        $('r-lines').querySelector('.r-w').focus();
+      };
+      $('r-cancel').onclick = () => {
+        $('receipt-form').hidden = true;
+      };
+      $('r-add').onclick = () => rAddLine().querySelector('.r-w').focus();
+      $('r-lines').addEventListener('click', (e) => {
+        const b = e.target.closest('.r-del');
+        if (!b) return;
+        b.closest('.r-line').remove();
+        if (!$('r-lines').children.length) rAddLine();
+        rUpdate();
+      });
+      $('r-lines').addEventListener('input', (e) => {
+        $('r-msg').textContent = '';
+        if (e.target.classList.contains('r-t')) e.target.classList.toggle('bad', Number.isNaN(taxOf(e.target.value)));
+        rUpdate();
+      });
+      $('r-taxes').addEventListener('input', (e) => {
+        if (!e.target.dataset.rate) return;
+        $('r-msg').textContent = '';
+        rTaxEdited[e.target.dataset.rate] = e.target.value;
+        rTotal();
+      });
+      $('receipt-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        $('receipt-form').classList.add('tried');
+        $('r-msg').textContent = '';
+        const lines = rLines();
+        const bad = (k, el, m) => {
+          $('r-msg').textContent = 'Món ' + (k + 1) + ': ' + m;
+          if (el) el.focus();
+          return true;
+        };
+        if (
+          lines.some(
+            (l, k) =>
+              (!l.w && bad(k, l.row.querySelector('.r-w'), 'nhập tên món.')) ||
+              (!l.a && bad(k, l.row.querySelector('.r-a'), 'giá trước thuế phải là số nguyên dương.')) ||
+              (Number.isNaN(l.rate) && bad(k, l.row.querySelector('.r-t'), 'thuế phải là số nguyên từ 0 đến 100.')) ||
+              (l.ex.every(Boolean) && bad(k, null, 'đánh dấu ít nhất 1 người dùng.')),
+          )
+        ) {
+          return;
+        }
+        if (!$('r-date').value) {
+          $('r-msg').textContent = 'Chọn ngày mua.';
+          $('r-date').focus();
+          return;
+        }
+        const taxes = {};
+        for (const el of document.querySelectorAll('#r-taxes .r-tx')) {
+          const v = String(el.value).replace(/[,\s¥]/g, '');
+          if (!/^\d+$/.test(v)) {
+            $('r-msg').textContent = 'Thuế ' + el.dataset.rate + '% phải là số yên, ví dụ 115.';
+            el.focus();
+            return;
+          }
+          if (el.dataset.rate in rTaxEdited) taxes[el.dataset.rate] = v;
+        }
+        $('r-submit').disabled = true;
+        const ok = await run(
+          'addReceipt',
+          [
+            {
+              date: $('r-date').value,
+              p: +$('r-p').value,
+              lines: lines.map((l) => ({ w: l.w, a: l.a, tax: l.rate, ex: l.ex })),
+              taxes,
+            },
+          ],
+          $('r-msg'),
+        );
+        $('r-submit').disabled = false;
+        if (ok) {
+          $('receipt-form').hidden = true;
+          $('f-ok').textContent = 'Đã thêm hoá đơn ' + lines.length + ' món.';
+        }
+      });
       async function onDeleteClick(e) {
         const b = e.target.closest('button');
         if (!b) return;
@@ -969,8 +1280,14 @@
           to = +$('p-to').value,
           raw = $('p-amt').value.replace(/[,\s¥]/g, '');
         $('p-msg').textContent = '';
+        $('pay-form').classList.add('tried');
         if (from === to) {
           $('p-msg').textContent = 'Người chuyển và người nhận phải khác nhau.';
+          return;
+        }
+        if (!$('p-date').value) {
+          $('p-msg').textContent = 'Chọn ngày chuyển.';
+          $('p-date').focus();
           return;
         }
         if (!/^\d+$/.test(raw) || +raw <= 0) {
@@ -1056,6 +1373,7 @@
         const names = [0, 1, 2].map((i) => $('s-n' + i).value.trim());
         if (names.some((n) => !n)) {
           $('s-msg').textContent = 'Nhập đủ tên 3 người.';
+          $('s-n' + names.findIndex((n) => !n)).focus();
           return;
         }
         const ok = await run('saveSettings', [{ names }], $('s-msg'));
