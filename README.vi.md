@@ -65,9 +65,12 @@ Code có từ trước nút **Đã chuyển** đọc các lần chuyển đã gh
 
 ## Cách dùng
 
-Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp.
+Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp. App đặt bảo vệ kiểu chỉ cảnh báo cho từng trang của app, nên ai sửa tay sẽ được hỏi lại trước. Không khoá hẳn được: app chạy với quyền của người đang dùng, nên ai dùng app cũng phải có quyền sửa. Trang đã có bảo vệ sẵn thì giữ nguyên.
 
-1. **Thêm khoản mua** ở mục **Khoản mua chưa chốt**: chọn ngày, nhập món hoặc nơi mua, chọn người trả, nhập số tiền (yên, số nguyên) và bỏ đánh dấu người không dùng món đó. Bấm **Thêm**.
+Các ô có dấu **\*** là bắt buộc; trang báo còn thiếu gì và viền đỏ ô chưa điền.
+
+1. **Thêm khoản mua** ở mục **Khoản mua chưa chốt**: chọn ngày, nhập món hoặc nơi mua, chọn người trả, nhập số tiền (yên, số nguyên) và bỏ đánh dấu người không dùng món đó. Giá chưa gồm thuế thì điền mức thuế vào **Thuế %** (số nguyên, ví dụ 8 hoặc 10); trang hiện số sau thuế (bỏ phần lẻ) và tên món có thêm ghi chú như `(¥1,234 + 8%: ¥98)`. Bấm **Thêm**.
+   - **Nhập cả hoá đơn…** thêm nhiều món của cùng một hoá đơn một lần, chung ngày và người trả. Nhập giá trước thuế, thuế % (bỏ trống là đã gồm thuế) và người dùng của từng món. Giống hoá đơn ở Nhật, thuế được tính một lần cho mỗi mức trên tổng các món của mức đó (bỏ phần lẻ), rồi chia cho từng món theo tỉ lệ giá, nên tổng các món luôn khớp với hoá đơn. Hoá đơn in số thuế khác (ví dụ cửa hàng làm tròn lên) thì sửa ô thuế của mức đó; số này phải gần số app tính. Mỗi món được lưu thành một dòng riêng, đã gồm thuế.
 2. **Xoá khoản nhập nhầm** bằng nút **✕** ở dòng đó, rồi bấm **Xoá** để xác nhận. Kỳ đã chốt thì không xoá được khoản mua của kỳ đó nữa.
 3. **Xem kết quả** ở mục **Kết quả**: số dư của từng người và các lệnh chuyển cần làm để cân bằng. **Chi tiết từng người** có mỗi người một danh sách, bấm để mở: mọi khoản mua của kỳ kèm phần của người đó, khoản người đó không dùng bị gạch ngang.
 4. **Ghi từng lần chuyển** sau khi đã chuyển tiền: bấm **Đã chuyển** cạnh lệnh đó, sửa số tiền nếu đã chuyển số khác, rồi bấm **Ghi đã chuyển**. Lần chuyển không có trong danh sách (ví dụ chuyển nhầm người) thì ghi bằng **Ghi một lần chuyển khác…**. Các lần đã ghi hiện ở **Đã chuyển kỳ này**; ghi nhầm thì bấm **Hoàn tác**.
