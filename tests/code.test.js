@@ -855,3 +855,66 @@ test('the three names must be different', () => {
 test('amounts sent as arrays or other non-text values are refused', () => {
   for (const a of [[5], [1, 2], true, {}]) assert.throws(() => app.addItem(item(0, a)), JSON.stringify(a));
 });
+
+test('deleting with a blank or missing ID is refused and leaves hand-typed rows alone', () => {
+  addSample();
+  sheets['Khoản mua'].appendRow(['', '2026-12-02', 'Gõ tay', 0, 500, true, true, true]);
+  sheets['Khoản mua'].appendRow(['', '2026-12-02', 'Gõ tay 2', 1, 300, true, true, true]);
+  const before = app.getData();
+  for (const id of ['', '   ', null, undefined, 0]) {
+    assert.throws(() => app.deleteItem(id), /Thiếu ID/);
+  }
+  assert.equal(sheets['Khoản mua'].rows.length, 1 + 5);
+  const after = app.getData();
+  assert.equal(after.version, before.version);
+  assert.deepEqual(after.warnings, before.warnings);
+});
+
+test('an exact half-step tie at a ¥10 or ¥100 step rounds the earlier person up', () => {
+  for (const step of [10, 100]) {
+    beforeEachReset();
+    app.saveSettings({ names: ['A', 'B', 'C'], step });
+    // C pays for something only A and B use: each owes exactly half a step.
+    const d = app.addItem(item(2, step, [false, false, true]));
+    assert.deepEqual(d.result.r, [0, -step, step]);
+    assert.deepEqual(d.result.transfers, [{ from: 1, to: 2, amt: step }]);
+    assert.deepEqual(d.result.newCarry, [-3 * step, 3 * step, 0]); // A −½ step, B +½ step, in sixths
+  }
+  // Not a tie: ¥15 at a ¥10 step leaves A and B ¥7½ each to pay, both round to ¥10.
+  beforeEachReset();
+  app.saveSettings({ names: ['A', 'B', 'C'], step: 10 });
+  const d = app.addItem(item(2, 15, [false, false, true]));
+  assert.deepEqual(d.result.r, [-10, -10, 20]);
+  assert.deepEqual(d.result.newCarry, [15, 15, -30]);
+});
+
+test('a settle stopped after the remainders are written but before the plan is cleared is finished once', () => {
+  const d = payAll(addSample());
+  const settings = sheets['Cài đặt'];
+  const getRange = settings.getRange.bind(settings);
+  let fail = true;
+  settings.getRange = (r, c, ...rest) => {
+    const range = getRange(r, c, ...rest);
+    if (r === 10 && c === 2) {
+      const setValue = range.setValue.bind(range);
+      range.setValue = (x) => {
+        if (x === '' && fail) {
+          fail = false;
+          throw new Error('Exceeded maximum execution time');
+        }
+        setValue(x);
+      };
+    }
+    return range;
+  };
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
+  assert.notEqual(settings.rows[9][1], ''); // the plan is still there
+  const s = app.getData();
+  assert.equal(settings.rows[9][1], '');
+  assert.equal(s.items.length, 0);
+  assert.equal(s.history.length, 1);
+  assert.deepEqual(s.carry, [-4, 2, 2]);
+  const next = app.addItem(item(0, 600));
+  assert.equal(next.history.length, 1);
+  assert.deepEqual(next.carry, [-4, 2, 2]);
+});

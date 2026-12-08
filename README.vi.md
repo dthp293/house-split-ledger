@@ -13,7 +13,7 @@ Repo này chỉ chứa code, không bao giờ chứa dữ liệu chi tiêu của
 
 - Mỗi khoản được chia đều cho những người dùng nó. Mặc định cả 3 người đều được đánh dấu; bỏ đánh dấu người nào không dùng món đó. Trong sheet đây là các cột ô đánh dấu mang tên từng người ("An dùng" = An có dùng).
 - Mọi số tiền được tính bằng số nguyên theo đơn vị ⅙ yên, nên phần như ⅓ hay ⅔ yên được giữ chính xác, không có sai số làm tròn.
-- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, đặt ở ô B4 trang "Cài đặt" trong sheet). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn. Khi phần lẻ đúng bằng nửa bước, người đứng trước trong danh sách (Người 1, 2, 3) được làm tròn lên.
+- Lệnh chuyển tiền luôn là số tròn (¥1, ¥10 hoặc ¥100, đặt ở ô B4 trang "Cài đặt" trong sheet). Phần không chuyển được ghi lại cho từng người và tính vào lần chốt sau, nên qua thời gian không ai bị thiệt. Phần lẻ của mỗi người luôn nhỏ hơn một bước làm tròn. Khi phần lẻ đúng bằng nửa bước, người đứng trước trong danh sách (Người 1, 2, 3) được làm tròn lên, tức lần này chuyển ít hơn (hoặc nhận nhiều hơn) nửa bước, phần chênh được giữ lại cho lần sau.
 - Với 3 người, mỗi lần chốt cần tối đa 2 lệnh chuyển.
 - Mỗi lệnh chuyển có nút **Đã chuyển**. Bấm sau khi đã chuyển tiền; số tiền được điền sẵn và sửa được thành số thật đã chuyển. Lần chuyển đã ghi là một dòng trong trang "Khoản mua" có ID bắt đầu bằng `pay:`; dòng này được tính vào số dư nhưng không tính vào chi tiêu. Nếu số tiền khác số hiện trên trang, các lệnh còn lại được tính lại. Ghi nhầm thì bấm **Hoàn tác** trước khi chốt; đã chốt rồi thì ghi một lần chuyển ngược lại ở kỳ mới. Hộp xác nhận trước khi chốt liệt kê mọi lần chuyển đã ghi để kịp phát hiện chỗ nhầm.
 - Khi mọi lệnh chuyển đã được ghi, bấm **Chốt sổ**: các khoản mua và các lần chuyển đã ghi được chuyển vào trang "Lịch sử chốt" kèm đầy đủ chi tiết, và phần lẻ được giữ lại. App không cho chốt khi còn lệnh chưa ghi.
@@ -63,6 +63,19 @@ Hãy triển khai phiên bản mới **trước** khi có ai mở app hoặc ch�
 
 Code có từ trước nút **Đã chuyển** đọc các lần chuyển đã ghi như khoản mua. Số dư vẫn đúng, nhưng tổng chi tiêu hiện cao hơn thật và code cũ cho chốt khi còn lệnh chuyển, nên đừng quay về code cũ khi đang có lần chuyển được ghi.
 
+## Cách dùng
+
+Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp.
+
+1. **Thêm khoản mua** ở mục **Khoản mua chưa chốt**: chọn ngày, nhập món hoặc nơi mua, chọn người trả, nhập số tiền (yên, số nguyên) và bỏ đánh dấu người không dùng món đó. Bấm **Thêm**.
+2. **Xoá khoản nhập nhầm** bằng nút **✕** ở dòng đó, rồi bấm **Xoá** để xác nhận. Kỳ đã chốt thì không xoá được khoản mua của kỳ đó nữa.
+3. **Xem kết quả** ở mục **Kết quả**: số dư của từng người và các lệnh chuyển cần làm để cân bằng. **Chi tiết từng người** cho biết phần của mỗi người trong từng khoản mua.
+4. **Ghi từng lần chuyển** sau khi đã chuyển tiền: bấm **Đã chuyển** cạnh lệnh đó, sửa số tiền nếu đã chuyển số khác, rồi bấm **Ghi đã chuyển**. Lần chuyển không có trong danh sách (ví dụ chuyển nhầm người) thì ghi bằng **Ghi một lần chuyển khác…**. Các lần đã ghi hiện ở **Đã chuyển kỳ này**; ghi nhầm thì bấm **Hoàn tác**.
+5. **Chốt sổ** bằng nút **Chốt sổ** khi không còn lệnh chuyển nào. Kiểm tra các lần chuyển liệt kê trong hộp xác nhận rồi bấm **Chốt sổ** lần nữa. Kỳ này được chuyển vào **Lịch sử chốt sổ** và kỳ mới bắt đầu với phần lẻ được giữ lại.
+6. **Cài đặt** ở cuối trang dùng để đổi tên 3 người. Bước làm tròn chỉ đổi được ở ô B4 trang "Cài đặt" trong sheet; nên đổi ngay sau khi chốt sổ, lúc chưa có lần chuyển nào được ghi.
+
+Trang tự tải lại dữ liệu khi bạn quay lại tab. Bấm **Tải lại** để tải bất cứ lúc nào. Nếu trong lúc đó có người khác vừa thay đổi dữ liệu, app từ chối lần ghi, báo lỗi và tải số mới; xem lại rồi làm lại.
+
 ## Phát triển
 
 Cần Node.js 22 trở lên.
@@ -79,6 +92,8 @@ CI chạy các bước kiểm tra này ở mỗi pull request và mỗi lần pu
 `src/appsscript.json` chỉ cần khi đồng bộ code bằng [clasp](https://github.com/google/clasp). Không commit `.clasp.json`; file này đã có trong `.gitignore`.
 
 ## Lưu ý
+
+Phần lớn các điểm dưới đây chỉ liên quan khi có người sửa tay trong sheet.
 
 - Không sửa tay phần lẻ, phiên bản dữ liệu hay ô lần chốt đang ghi trong trang "Cài đặt" khi app đang được dùng.
 - Thêm khoản mua qua app. Dòng gõ tay vào trang "Khoản mua" không có ID, nên app sẽ cảnh báo và không cho chốt cho đến khi xoá dòng đó.

@@ -90,6 +90,8 @@ function addItem(input) {
 }
 
 function deleteItem(id) {
+  // ID rỗng khớp với mọi dòng gõ tay chưa có ID, nên phải từ chối trước khi tìm dòng để xoá.
+  if (typeof id !== 'string' || !id.trim()) throw new Error('Thiếu ID của dòng cần xoá.');
   return withLock_(() => {
     const st = read_();
     // ID bị trùng (dòng bị chép rồi sửa): app không biết dòng nào là thật, nên không xoá dòng nào.
