@@ -181,3 +181,8 @@ test('a receipt sends every line with its tax rate and only the taxes edited to 
   assert.match(script, /if \(el\.dataset\.rate in rTaxEdited\) taxes\[el\.dataset\.rate\] = v;/);
   assert.match(script, /run\(\s*'addReceipt'/);
 });
+
+test('history shows the latest settles and says how many older ones are in the sheet', () => {
+  assert.match(script, /D\.historyCount > D\.history\.length/);
+  assert.match(script, /' lần cũ hơn xem trong trang "Lịch sử chốt"/);
+});

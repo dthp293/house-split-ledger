@@ -573,8 +573,11 @@ function read_() {
       ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
       pay: isPay_(r[0]),
     }));
-  const history = rows_(SHEET_HISTORY, 6)
-    .slice(-20)
+  // Bỏ dòng trống, để số lần chốt và 3 lần gần nhất không tính dòng ai đó xoá nội dung bằng tay.
+  const allHistory = rows_(SHEET_HISTORY, 6).filter((r) => r[0] !== '');
+  // Trang web chỉ hiện 3 lần chốt gần nhất (mới nhất trước); các lần cũ hơn xem trong sheet.
+  const history = allHistory
+    .slice(-3)
     .reverse()
     .map((r) => ({
       d: String(r[0]),
@@ -590,6 +593,7 @@ function read_() {
     version: version,
     items: items,
     history: history,
+    historyCount: allHistory.length,
     badRows: badRows,
   };
 }
@@ -600,8 +604,6 @@ function rows_(name, cols) {
   return n > 0 ? s.getRange(2, 1, n, cols).getValues() : [];
 }
 
-// Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
-// của từng dòng ngay trước khi xoá, lệch thì đọc lại cột ID và làm lại, để không xoá nhầm hay bỏ sót dòng nào.
 // Ghi các món vào cuối "Khoản mua", cùng ngày và người trả.
 function appendItems_(st, date, p, lines) {
   // Mỗi món thêm chừng 200 ký tự JSON; một món thì giữ đúng giới hạn cũ.
@@ -621,6 +623,8 @@ function appendItems_(st, date, p, lines) {
   checkboxes_(s.getLastRow() - lines.length + 1, lines.length);
 }
 
+// Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
+// của từng dòng ngay trước khi xoá, lệch thì đọc lại cột ID và làm lại, để không xoá nhầm hay bỏ sót dòng nào.
 function deleteRowsById_(ids) {
   const s = sheet_(SHEET_ITEMS);
   const set = new Set(ids);
@@ -760,9 +764,9 @@ function finishSettle_(p) {
   sheet_(SHEET_SETTINGS)
     .getRange(5, 2, 4, 1)
     .setValues(p.carry.map((v) => [v]).concat([[p.version]]));
-  // Viết lại cả trang nên chạy lại bao nhiêu lần cũng vậy; làm trước khi xoá kế hoạch để lần dừng giữa chừng
+  // Chạy lại bao nhiêu lần cũng vậy (khối đã có thì bỏ qua); làm trước khi xoá kế hoạch để lần dừng giữa chừng
   // cũng được làm nốt.
-  writePersonSheets_();
+  writePersonSheets_(p.id);
   sheet_(SHEET_SETTINGS).getRange(10, 2).setValue('');
 }
 
@@ -784,9 +788,13 @@ function personSheetName_(name) {
   return PERSON_PREFIX + name;
 }
 
+// Trang chưa có, hoặc ô A1 trống vì lần ghi trước dừng giữa chừng, thì cần ghi lại.
 function personSheetsMissing_() {
   const ss = ss_();
-  return names_().some((n) => !ss.getSheetByName(personSheetName_(n)));
+  return names_().some((n) => {
+    const s = ss.getSheetByName(personSheetName_(n));
+    return !s || String(s.getRange(1, 1).getValue()) === '';
+  });
 }
 
 // Trang trùng tên mà ô A1 có chữ khác dấu của app là trang người dùng tự tạo: bỏ qua, không ghi đè.
@@ -819,61 +827,126 @@ function yen6_(u) {
   return '¥' + (w || !r ? w.toLocaleString('en-US') : '') + ['', '⅙', '⅓', '½', '⅔', '⅚'][r];
 }
 
-// Các dòng của trang chi tiêu người i: mỗi lần chốt một khối, mới nhất ở trên.
+// Một khối của trang chi tiêu người i cho một lần chốt: dòng "Chốt sổ" (kèm tổng), tiêu đề cột, các khoản,
+// dòng tổng và một dòng trống. Nhóm hàng của Sheets là các dòng từ tiêu đề cột tới dòng tổng; dòng "Chốt sổ"
+// ở ngoài, nên nhóm đóng lại vẫn thấy tổng. Dòng trống ngăn hai nhóm liền nhau bị gộp làm một.
+function personBlock_(i, names, h) {
+  const rows = [[txt_('Chốt sổ ' + h.when)], PERSON_HEADERS.concat(['Phần của ' + names[i]]).map(txt_)];
+  const bold = [1, 2];
+  if (!Array.isArray(h.items)) {
+    rows.push(['', txt_('Không đọc được danh sách khoản của lần chốt này.')]);
+  } else {
+    let total = 0;
+    h.items.forEach((it) => {
+      if (!it || isPay_(it.id) || !Array.isArray(it.ex) || it.ex[i] !== false) return;
+      const n = it.ex.filter((x) => x === false).length;
+      if (typeof it.a !== 'number' || !Number.isInteger(it.a) || it.a <= 0 || n < 1 || n > 3) return;
+      const sh = (6 * it.a) / n;
+      total += sh;
+      rows.push([txt_(it.date), txt_(it.w), txt_(names[it.p] || '?'), it.a, n, txt_(yen6_(sh))]);
+    });
+    if (!total) rows.push(['', txt_('Không dùng chung khoản nào.')]);
+    bold.push(rows.length + 1);
+    rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yen6_(total))]);
+    rows[0] = [rows[0][0], '', '', '', txt_('Phải chịu'), txt_(yen6_(total))];
+  }
+  const group = [2, rows.length - 1];
+  rows.push([]);
+  return { values: rows.map((r) => r.concat(['', '', '', '', '', '']).slice(0, 6)), bold: bold, group: group };
+}
+
+// Cả trang chi tiêu người i: tiêu đề, rồi mỗi lần chốt một khối, mới nhất ở trên.
+// Cột G (ẩn) của mỗi dòng "Chốt sổ" giữ mã lần chốt, để lần chốt sau biết trang đang mới tới đâu.
 function personRows_(i, names, history) {
-  const rows = [
+  const values = [
     [
       txt_(PERSON_MARK + names[i]),
       txt_('App tự ghi lại sau mỗi lần chốt sổ. Đừng sửa tay: mọi thay đổi sẽ bị ghi đè.'),
+      '',
+      '',
+      '',
+      '',
+      '',
     ],
-    [],
+    ['', '', '', '', '', '', ''],
   ];
   const bold = [1];
+  const groups = [];
   history
     .slice()
     .reverse()
     .forEach((h) => {
-      bold.push(rows.length + 1, rows.length + 2);
-      rows.push([txt_('Chốt sổ ' + h.when)]);
-      rows.push(PERSON_HEADERS.concat(['Phần của ' + names[i]]).map(txt_));
-      if (!Array.isArray(h.items)) {
-        rows.push(['', txt_('Không đọc được danh sách khoản của lần chốt này.')]);
-      } else {
-        let total = 0;
-        h.items.forEach((it) => {
-          if (!it || isPay_(it.id) || !Array.isArray(it.ex) || it.ex[i] !== false) return;
-          const n = it.ex.filter((x) => x === false).length;
-          if (typeof it.a !== 'number' || !Number.isInteger(it.a) || it.a <= 0 || n < 1 || n > 3) return;
-          const sh = (6 * it.a) / n;
-          total += sh;
-          rows.push([txt_(it.date), txt_(it.w), txt_(names[it.p] || '?'), it.a, n, txt_(yen6_(sh))]);
-        });
-        if (!total) rows.push(['', txt_('Không dùng chung khoản nào.')]);
-        bold.push(rows.length + 1);
-        rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yen6_(total))]);
-      }
-      rows.push([]);
+      const at = values.length;
+      const b = personBlock_(i, names, h);
+      b.values.forEach((r, k) => values.push(r.concat([k === 0 && h.id ? txt_(h.id) : ''])));
+      b.bold.forEach((r) => bold.push(at + r));
+      groups.push([at + b.group[0], b.group[1]]);
     });
-  return {
-    values: rows.map((r) => r.concat(['', '', '', '', '', '']).slice(0, 6)),
-    bold: bold,
-  };
+  return { values: values, bold: bold, groups: groups };
 }
 
-function writePersonSheets_() {
+// Ghi các trang chi tiêu. newId là mã lần chốt vừa xong (nếu có): khi trang đã có đủ các lần trước,
+// chỉ chèn khối mới lên đầu, nên mỗi lần chốt tốn số lệnh như nhau dù lịch sử dài bao nhiêu, và nhóm
+// người dùng đang mở vẫn mở. Các trường hợp khác (đổi tên, trang thiếu hay dở dang, lần chốt đầu) dựng lại cả trang.
+function writePersonSheets_(newId) {
   const ss = ss_();
   const names = names_();
-  const history = rows_(SHEET_HISTORY, 8).map((r) => ({ when: String(r[0]), items: safeJson_(r[6]) }));
+  const history = personHistory_();
+  const k = newId ? history.findIndex((h) => h.id === newId) : -1;
   names.forEach((name, i) => {
     const title = personSheetName_(name);
     const s = ss.getSheetByName(title) || ss.insertSheet(title);
     if (!isOwnPersonSheet_(s)) return;
-    const out = personRows_(i, names, history);
-    s.clear();
-    if (s.getMaxRows() < out.values.length) s.insertRowsAfter(s.getMaxRows(), out.values.length - s.getMaxRows());
-    s.getRange(1, 1, out.values.length, 6).setValues(out.values);
-    s.getRangeList(out.bold.map((r) => 'A' + r + ':F' + r)).setFontWeight('bold');
+    if (newId && String(s.getRange(1, 1).getValue()) !== '') {
+      const top = String(s.getRange(3, 7).getValue());
+      // Lần chạy lại của cùng một lần chốt: khối đã có.
+      if (top === newId) return;
+      if (k > 0 && k === history.length - 1 && history[k - 1].id && top === history[k - 1].id) {
+        addPersonBlock_(s, i, names, history[k]);
+        return;
+      }
+    }
+    rebuildPersonSheet_(s, personRows_(i, names, history));
   });
+}
+
+// Các dòng của "Lịch sử chốt", bỏ dòng trống (ví dụ do ai đó xoá nội dung dòng bằng tay).
+function personHistory_() {
+  return rows_(SHEET_HISTORY, 8)
+    .filter((r) => r[0] !== '')
+    .map((r) => ({ when: String(r[0]), items: safeJson_(r[6]), id: String(r[7]) }));
+}
+
+// Chèn khối của lần chốt h lên đầu trang (sau dòng 2), mở nó và đóng khối mới nhất trước đó.
+// Mã lần chốt ghi sau cùng: dừng giữa chừng thì ô G3 chưa có mã, lần chạy lại sẽ dựng lại cả trang.
+function addPersonBlock_(s, i, names, h) {
+  const b = personBlock_(i, names, h);
+  const n = b.values.length;
+  s.insertRowsAfter(2, n);
+  s.getRange(3, 1, n, 6).setValues(b.values);
+  s.getRangeList(b.bold.map((r) => 'A' + (r + 2) + ':F' + (r + 2))).setFontWeight('bold');
+  s.getRange(b.group[0] + 2, 1, b.group[1], 1).shiftRowGroupDepth(1);
+  const prev = s.getRowGroup(n + 4, 1);
+  if (prev) prev.collapse();
+  s.getRange(3, 7).setValue(txt_(h.id));
+}
+
+// Viết lại cả trang. Xoá mọi dòng trừ dòng 1: mọi nhóm hàng app tạo đều nằm từ dòng 2 trở đi nên mất theo
+// các dòng bị xoá, không phụ thuộc việc clear() có giữ nhóm hay không. Rồi thêm lại vừa đủ dòng.
+function rebuildPersonSheet_(s, out) {
+  s.clear();
+  if (s.getMaxRows() > 1) s.deleteRows(2, s.getMaxRows() - 1);
+  if (out.values.length > 1) s.insertRowsAfter(1, out.values.length - 1);
+  s.getRange(1, 1, out.values.length, 7).setValues(out.values);
+  s.hideColumns(7);
+  s.getRangeList(out.bold.map((r) => 'A' + r + ':F' + r)).setFontWeight('bold');
+  // Nút mở/đóng nằm ở dòng "Chốt sổ" phía trên nhóm. Chỉ lần chốt mới nhất mở sẵn.
+  s.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE);
+  out.groups.forEach(([row, count]) => s.getRange(row, 1, count, 1).shiftRowGroupDepth(1));
+  if (out.groups.length) {
+    s.collapseAllRowGroups();
+    s.getRowGroup(out.groups[0][0], 1).expand();
+  }
 }
 
 function pack_(st) {
@@ -884,6 +957,7 @@ function pack_(st) {
     version: st.version,
     items: st.items,
     history: st.history,
+    historyCount: st.historyCount,
     result: compute_(st),
     warnings: st.badRows.length ? [badRowsMessage_(st.badRows)] : [],
   };
