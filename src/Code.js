@@ -573,8 +573,10 @@ function read_() {
       ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
       pay: isPay_(r[0]),
     }));
-  const history = rows_(SHEET_HISTORY, 6)
-    .slice(-20)
+  const allHistory = rows_(SHEET_HISTORY, 6);
+  // Trang web chỉ hiện 3 lần chốt gần nhất (mới nhất trước); các lần cũ hơn xem trong sheet.
+  const history = allHistory
+    .slice(-3)
     .reverse()
     .map((r) => ({
       d: String(r[0]),
@@ -590,6 +592,7 @@ function read_() {
     version: version,
     items: items,
     history: history,
+    historyCount: allHistory.length,
     badRows: badRows,
   };
 }
@@ -829,10 +832,13 @@ function personRows_(i, names, history) {
     [],
   ];
   const bold = [1];
+  // Mỗi khối là một nhóm hàng của Sheets: dòng "Chốt sổ" (kèm tổng) ở ngoài, các dòng chi tiết ở trong nhóm.
+  const groups = [];
   history
     .slice()
     .reverse()
     .forEach((h) => {
+      const head = rows.length;
       bold.push(rows.length + 1, rows.length + 2);
       rows.push([txt_('Chốt sổ ' + h.when)]);
       rows.push(PERSON_HEADERS.concat(['Phần của ' + names[i]]).map(txt_));
@@ -851,12 +857,16 @@ function personRows_(i, names, history) {
         if (!total) rows.push(['', txt_('Không dùng chung khoản nào.')]);
         bold.push(rows.length + 1);
         rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yen6_(total))]);
+        // Nhóm đóng lại vẫn thấy tổng ở dòng "Chốt sổ".
+        rows[head] = [rows[head][0], '', '', '', txt_('Phải chịu'), txt_(yen6_(total))];
       }
+      groups.push([head + 2, rows.length - head - 1]);
       rows.push([]);
     });
   return {
     values: rows.map((r) => r.concat(['', '', '', '', '', '']).slice(0, 6)),
     bold: bold,
+    groups: groups,
   };
 }
 
@@ -870,9 +880,18 @@ function writePersonSheets_() {
     if (!isOwnPersonSheet_(s)) return;
     const out = personRows_(i, names, history);
     s.clear();
-    if (s.getMaxRows() < out.values.length) s.insertRowsAfter(s.getMaxRows(), out.values.length - s.getMaxRows());
+    // Xoá mọi dòng trừ dòng 1 để bỏ luôn các nhóm hàng cũ (clear không bỏ nhóm), rồi thêm lại đủ dòng.
+    if (s.getMaxRows() > 1) s.deleteRows(2, s.getMaxRows() - 1);
+    if (out.values.length > 1) s.insertRowsAfter(1, out.values.length - 1);
     s.getRange(1, 1, out.values.length, 6).setValues(out.values);
     s.getRangeList(out.bold.map((r) => 'A' + r + ':F' + r)).setFontWeight('bold');
+    // Nút mở/đóng nằm ở dòng "Chốt sổ" phía trên nhóm. Chỉ lần chốt mới nhất mở sẵn.
+    s.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE);
+    out.groups.forEach(([row, count]) => s.getRange(row, 1, count, 1).shiftRowGroupDepth(1));
+    if (out.groups.length) {
+      s.collapseAllRowGroups();
+      s.getRowGroup(out.groups[0][0], 1).expand();
+    }
   });
 }
 
@@ -884,6 +903,7 @@ function pack_(st) {
     version: st.version,
     items: st.items,
     history: st.history,
+    historyCount: st.historyCount,
     result: compute_(st),
     warnings: st.badRows.length ? [badRowsMessage_(st.badRows)] : [],
   };
