@@ -954,7 +954,15 @@
                 (h) =>
                   `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n} khoản · tổng ${yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
               )
-              .join('')
+              .join('') +
+            // Chỉ 3 lần gần nhất; số lần là số do server đếm, không phải chữ từ sheet.
+            (D.historyCount > D.history.length
+              ? '<p class="note">Đang hiện ' +
+                D.history.length +
+                ' lần chốt gần nhất. ' +
+                (D.historyCount - D.history.length) +
+                ' lần cũ hơn xem trong trang "Lịch sử chốt" hoặc "Chi tiêu - &lt;tên&gt;" của Google Sheet.</p>'
+              : '')
           : '<p class="note">Chưa chốt sổ lần nào.</p>';
         document.querySelectorAll('#r-lines .r-line').forEach((row) =>
           row.querySelectorAll('.r-nm').forEach((el, i) => {
