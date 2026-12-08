@@ -36,7 +36,7 @@ Dùng tài khoản Google cá nhân.
 6. Gửi URL ứng dụng web cho 2 người. Lần đầu mở, mỗi người cho phép quyền truy cập một lần.
 7. Mở app, vào **Cài đặt** ở cuối trang để đặt tên 3 người.
 
-Lần đầu dùng, app tự tạo 3 trang: "Khoản mua", "Cài đặt" và "Lịch sử chốt".
+Lần đầu dùng, app tự tạo các trang "Khoản mua", "Cài đặt", "Lịch sử chốt" và mỗi người một trang "Chi tiêu - <tên>".
 
 ### Kiểm tra ai xem được dữ liệu
 
@@ -69,10 +69,11 @@ Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệ
 
 1. **Thêm khoản mua** ở mục **Khoản mua chưa chốt**: chọn ngày, nhập món hoặc nơi mua, chọn người trả, nhập số tiền (yên, số nguyên) và bỏ đánh dấu người không dùng món đó. Bấm **Thêm**.
 2. **Xoá khoản nhập nhầm** bằng nút **✕** ở dòng đó, rồi bấm **Xoá** để xác nhận. Kỳ đã chốt thì không xoá được khoản mua của kỳ đó nữa.
-3. **Xem kết quả** ở mục **Kết quả**: số dư của từng người và các lệnh chuyển cần làm để cân bằng. **Chi tiết từng người** cho biết phần của mỗi người trong từng khoản mua.
+3. **Xem kết quả** ở mục **Kết quả**: số dư của từng người và các lệnh chuyển cần làm để cân bằng. **Chi tiết từng người** có mỗi người một danh sách, bấm để mở: mọi khoản mua của kỳ kèm phần của người đó, khoản người đó không dùng bị gạch ngang.
 4. **Ghi từng lần chuyển** sau khi đã chuyển tiền: bấm **Đã chuyển** cạnh lệnh đó, sửa số tiền nếu đã chuyển số khác, rồi bấm **Ghi đã chuyển**. Lần chuyển không có trong danh sách (ví dụ chuyển nhầm người) thì ghi bằng **Ghi một lần chuyển khác…**. Các lần đã ghi hiện ở **Đã chuyển kỳ này**; ghi nhầm thì bấm **Hoàn tác**.
 5. **Chốt sổ** bằng nút **Chốt sổ** khi không còn lệnh chuyển nào. Kiểm tra các lần chuyển liệt kê trong hộp xác nhận rồi bấm **Chốt sổ** lần nữa. Kỳ này được chuyển vào **Lịch sử chốt sổ** và kỳ mới bắt đầu với phần lẻ được giữ lại.
-6. **Cài đặt** ở cuối trang dùng để đổi tên 3 người. Bước làm tròn chỉ đổi được ở ô B4 trang "Cài đặt" trong sheet; nên đổi ngay sau khi chốt sổ, lúc chưa có lần chuyển nào được ghi.
+6. **Xem lại chi tiêu của từng người** ở trang "Chi tiêu - <tên>" trong sheet: mỗi lần chốt một khối, mới nhất ở trên, liệt kê các khoản người đó dùng, phần của từng khoản và tổng. App viết lại các trang này từ "Lịch sử chốt" sau mỗi lần chốt và mỗi lần đổi tên, nên có cả các lần chốt từ trước khi có tính năng này và tự đổi tên theo.
+7. **Cài đặt** ở cuối trang dùng để đổi tên 3 người. Bước làm tròn chỉ đổi được ở ô B4 trang "Cài đặt" trong sheet; nên đổi ngay sau khi chốt sổ, lúc chưa có lần chuyển nào được ghi.
 
 Trang tự tải lại dữ liệu khi bạn quay lại tab. Bấm **Tải lại** để tải bất cứ lúc nào. Nếu trong lúc đó có người khác vừa thay đổi dữ liệu, app từ chối lần ghi, báo lỗi và tải số mới; xem lại rồi làm lại.
 
@@ -103,6 +104,7 @@ Phần lớn các điểm dưới đây chỉ liên quan khi có người sửa 
 - Tên 3 người phải khác nhau.
 - Ô người trả và ô số tiền phải là số. Ô bị sửa thành chữ, ngày tháng hay giá trị ô đánh dấu sẽ báo lỗi ở dòng đó.
 - Phải ghi đủ mọi lần chuyển mới chốt được, nên kỳ chỉ đóng khi mọi người đã chuyển xong. Mỗi kỳ chứa được khoảng 300 khoản mua; quá mức đó app sẽ yêu cầu ghi các lần chuyển và chốt sổ trước khi thêm khoản mới.
+- Không sửa các trang "Chi tiêu - <tên>"; app sẽ ghi đè. Trang trùng tên do bạn tự tạo (ô A1 không bắt đầu bằng "Chi tiêu của") thì app bỏ qua, không cập nhật. Tên sửa tay trong trang "Cài đặt" sẽ có trang chi tiêu mới, trang cũ vẫn còn cho tới khi bạn xoá.
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Các lần chuyển đã ghi nằm cùng danh sách với cùng các trường: `id` bắt đầu bằng `pay:`, `p` là người chuyển, `a` là số tiền, người nhận là người duy nhất có giá trị `false` trong `ex`. Khi cộng chi tiêu thì bỏ các dòng này ra. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
 - Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
 
