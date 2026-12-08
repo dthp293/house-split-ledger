@@ -27,6 +27,7 @@ class FakeSheet {
     this.frozen = 0;
     this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
     this.boldRows = new Set();
+    this.groups = []; // row groups: { start, n, collapsed }
   }
   getMaxRows() {
     return this.maxRows;
@@ -71,6 +72,13 @@ class FakeSheet {
       setValue(x) {
         this.setValues([[x]]);
       },
+      // Like Sheets: a new group of rows at depth 1; groups next to each other would merge, so refuse that.
+      shiftRowGroupDepth(d) {
+        assert.equal(d, 1);
+        assert.ok(!sheet.groups.some((g) => g.start <= r + nr && r <= g.start + g.n), 'group touches another group');
+        sheet.groups.push({ start: r, n: nr, collapsed: false });
+        return this;
+      },
       getValue() {
         return this.getValues()[0][0];
       },
@@ -97,9 +105,27 @@ class FakeSheet {
   setFrozenRows(n) {
     this.frozen = n;
   }
+  // Like Sheets: clear() keeps the row groups.
   clear() {
     this.rows = [];
     this.boldRows = new Set();
+  }
+  deleteRows(start, n) {
+    assert.ok(start >= 1 && start + n - 1 <= this.maxRows && n < this.maxRows - this.frozen);
+    this.rows.splice(start - 1, n);
+    this.maxRows -= n;
+    this.groups = this.groups.filter((g) => g.start + g.n - 1 < start);
+  }
+  setRowGroupControlPosition(p) {
+    this.groupControl = p;
+  }
+  collapseAllRowGroups() {
+    this.groups.forEach((g) => (g.collapsed = true));
+  }
+  getRowGroup(row, depth) {
+    assert.equal(depth, 1);
+    const g = this.groups.find((x) => x.start <= row && row < x.start + x.n);
+    return g ? { expand: () => (g.collapsed = false), collapse: () => (g.collapsed = true) } : null;
   }
   // Only whole rows such as 'A3:F3' are used by the app.
   getRangeList(a1s) {
@@ -158,6 +184,7 @@ function beforeEachReset() {
       getActiveSpreadsheet: () => spreadsheet,
       newDataValidation: () => ({ requireCheckbox: () => ({ build: () => 'checkbox' }) }),
       ProtectionType: { SHEET: 'SHEET', RANGE: 'RANGE' },
+      GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' },
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
@@ -980,7 +1007,7 @@ test('each person gets a spending sheet with only what they use, one block per s
   settleAll(app.addItem(item(0, 600, [false, false, true], 'Thịt')));
 
   const block = (when, rows, total) => [
-    ['Chốt sổ ' + when],
+    ['Chốt sổ ' + when, '', '', '', 'Phải chịu', total],
     ['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥)', 'Số người dùng', 'Phần của An'],
     ...rows,
     ['', 'Tổng phải chịu', '', '', '', total],
@@ -1209,4 +1236,40 @@ test('every sheet of the app gets a warning-only protection once, and existing p
     assert.match(pr[0].description, /web app/);
   }
   assert.deepEqual(sheets['Lịch sử chốt'].protections, [{ warningOnly: false, description: 'của chủ sheet' }]);
+});
+
+test('each settle in a spending sheet is a row group: only the newest is open, and rebuilding never stacks groups', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
+  settleAll(app.addItem(item(1, 60, [false, true, true], 'Kem')));
+  app.addItem(item(2, 90, undefined, 'Trà'));
+  const d = settleAll(app.addItem(item(2, 30, [true, false, false], 'Bánh')));
+  const s = sheets['Chi tiêu - An'];
+  const rows = personRows('An');
+  // Block headers stay outside the groups and show the total, so closed groups still read well.
+  assert.deepEqual(rows[2], ['Chốt sổ 2026-12-05 10:00', '', '', '', 'Phải chịu', '¥30']);
+  assert.deepEqual(
+    s.groups.map((g) => [g.start, g.n, g.collapsed]),
+    [
+      [4, 3, false], // newest: column headers, Trà, total (An doesn't use Bánh)
+      [9, 3, true], // column headers, Kem, total
+      [14, 3, true], // column headers, Gạo, total
+    ],
+  );
+  for (const g of s.groups) assert.match(String(s.rows[g.start - 2][0]), /^Chốt sổ /);
+  assert.equal(s.groupControl, 'BEFORE');
+  assert.equal(s.getMaxRows(), s.rows.length); // the grid is rebuilt to fit
+  app.saveSettings({ names: ['An', 'Bình', 'Chi Mới'] }); // rebuilds every sheet
+  assert.equal(s.groups.length, 3);
+  assert.equal(d.history.length, 3);
+});
+
+test('the page gets only the three latest settles, newest first, and how many there are in all', () => {
+  for (const a of [100, 200, 300, 400]) settleAll(app.addItem(item(0, a)));
+  const d = app.getData();
+  assert.deepEqual(
+    d.history.map((h) => h.total),
+    [400, 300, 200],
+  );
+  assert.equal(d.historyCount, 4);
 });
