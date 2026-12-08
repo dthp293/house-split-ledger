@@ -49,6 +49,9 @@ const PAY_PREFIX = 'pay:';
 const PAY_ID = /^pay:([123]):([123]):([1-9][0-9]{0,9}):[^:]+$/;
 // Giới hạn độ dài JSON các khoản khi thêm khoản mua, chừa chỗ cho các lần chuyển và phần còn lại của dòng lịch sử.
 const MAX_ITEMS_TEXT = 40000;
+// Hoá đơn: tối đa bao nhiêu món, và tổng trước thuế tối đa (giữ tích số tiền × thuế trong phạm vi số nguyên chính xác).
+const MAX_RECEIPT_LINES = 30;
+const MAX_RECEIPT_TOTAL = 1e7;
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -69,26 +72,41 @@ function getData() {
   return pack_(st);
 }
 
+// input.tax (tuỳ chọn): thuế % khi số tiền chưa gồm thuế. Thuế được bỏ phần lẻ, như một hoá đơn một món.
 function addItem(input) {
   return withLock_(() => {
     const st = read_();
     const it = cleanItem_(input);
-    if (itemsJson_(st.items).length > MAX_ITEMS_TEXT) {
-      throw new Error(
-        'Sổ đã quá dài để lưu vào một dòng lịch sử. Ghi các lần chuyển tiền và chốt sổ trước khi thêm khoản mới.',
-      );
+    const tax = taxRate_(input && input.tax);
+    const lines = tax ? receiptLines_([{ w: it.w, a: it.a, rate: tax, ex: it.ex }], {}) : [it];
+    appendItems_(st, it.date, it.p, lines);
+    setVersion_(st.version + 1);
+    return pack_(read_());
+  });
+}
+
+// Một hoá đơn nhiều món: ngày và người trả chung, mỗi món có số tiền trước thuế, thuế % (0 = đã gồm thuế) và
+// người dùng. Thuế tính một lần cho mỗi mức trên tổng các món của mức đó (bỏ phần lẻ, như hoá đơn ở Nhật), hoặc
+// theo số in trên hoá đơn (input.taxes, ví dụ { "8": 115 }), rồi chia cho từng món để tổng khớp đúng hoá đơn.
+function addReceipt(input) {
+  return withLock_(() => {
+    const st = read_();
+    if (!input || typeof input !== 'object' || !Array.isArray(input.lines)) {
+      throw new Error('Dữ liệu hoá đơn không hợp lệ.');
     }
-    sheet_(SHEET_ITEMS).appendRow([
-      Utilities.getUuid(),
-      "'" + it.date,
-      txt_(it.w),
-      it.p + 1,
-      it.a,
-      !it.ex[0],
-      !it.ex[1],
-      !it.ex[2],
-    ]);
-    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
+    if (input.lines.length < 1 || input.lines.length > MAX_RECEIPT_LINES) {
+      throw new Error('Hoá đơn phải có từ 1 đến ' + MAX_RECEIPT_LINES + ' món.');
+    }
+    let head = null;
+    const raw = input.lines.map((l, k) => {
+      const it = cleanItem_(
+        { w: l && l.w, a: l && l.a, ex: l && l.ex, p: input.p, date: input.date },
+        'Món ' + (k + 1),
+      );
+      head = head || it;
+      return { w: it.w, a: it.a, rate: taxRate_(l && l.tax), ex: it.ex };
+    });
+    appendItems_(st, head.date, head.p, receiptLines_(raw, input.taxes || {}));
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -239,6 +257,74 @@ function settle(expectedVersion, shown) {
 }
 
 /* ---------- Tính toán (không đụng tới sheet) ---------- */
+
+// Thuế %: bỏ trống hoặc 0 là đã gồm thuế. Chỉ nhận số nguyên 0–100.
+function taxRate_(v) {
+  if (v === undefined || v === null || v === '') return 0;
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*[0-9]{1,3}\s*$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('Thuế phải là số nguyên từ 0 đến 100 (%).');
+  return n;
+}
+
+// Tính thuế cho các món của một hoá đơn. lines: [{ w, a (trước thuế), rate, ex }]; taxes: thuế in trên hoá
+// đơn theo từng mức, nếu có. Trả về các món với a đã gồm thuế và tên có ghi chú. Mọi phép tính là số nguyên.
+function receiptLines_(lines, taxes) {
+  if (!taxes || typeof taxes !== 'object' || Array.isArray(taxes)) throw new Error('Thuế trên hoá đơn không hợp lệ.');
+  const out = lines.map((l) => ({ w: l.w, a: l.a, ex: l.ex, tax: 0, rate: l.rate }));
+  const rates = [];
+  lines.forEach((l) => {
+    if (l.rate && rates.indexOf(l.rate) < 0) rates.push(l.rate);
+  });
+  Object.keys(taxes).forEach((k) => {
+    if (rates.indexOf(Number(k)) < 0) throw new Error('Có thuế ' + k + '% nhưng không có món nào chịu mức thuế đó.');
+  });
+  rates.forEach((rate) => {
+    const idx = [];
+    lines.forEach((l, k) => {
+      if (l.rate === rate) idx.push(k);
+    });
+    const sum = idx.reduce((t, k) => t + lines[k].a, 0);
+    if (sum > MAX_RECEIPT_TOTAL) throw new Error('Tổng trước thuế của hoá đơn tối đa ¥10,000,000.');
+    // Mặc định: tổng × thuế, bỏ phần lẻ. Số in trên hoá đơn được lệch tối đa 1 yên mỗi món (cách làm tròn khác).
+    const auto = Math.floor((sum * rate) / 100);
+    let total = auto;
+    if (Object.prototype.hasOwnProperty.call(taxes, String(rate))) {
+      total = amount_(String(taxes[rate]));
+      if (!Number.isInteger(total) || Math.abs(total * 100 - sum * rate) > 100 * Math.max(1, idx.length)) {
+        throw new Error(
+          'Thuế ' +
+            rate +
+            '% trên hoá đơn phải gần ¥' +
+            auto.toLocaleString('en-US') +
+            ' (tổng ¥' +
+            sum.toLocaleString('en-US') +
+            ' × ' +
+            rate +
+            '%).',
+        );
+      }
+    }
+    // Chia theo tỉ lệ số tiền: mỗi món nhận phần nguyên, phần còn lại cho các món có phần lẻ lớn nhất
+    // (bằng nhau thì món đứng trước), nên tổng thuế các món luôn đúng bằng thuế của hoá đơn.
+    let left = total;
+    idx.forEach((k) => {
+      out[k].tax = Math.floor((lines[k].a * total) / sum);
+      left -= out[k].tax;
+    });
+    idx
+      .slice()
+      .sort((x, y) => ((lines[y].a * total) % sum) - ((lines[x].a * total) % sum) || x - y)
+      .slice(0, left)
+      .forEach((k) => {
+        out[k].tax++;
+      });
+  });
+  return out.map((l) => {
+    if (!l.rate) return { w: l.w, a: l.a, ex: l.ex };
+    const note = ' (¥' + l.a.toLocaleString('en-US') + ' + ' + l.rate + '%: ¥' + l.tax.toLocaleString('en-US') + ')';
+    return { w: l.w + note, a: l.a + l.tax, ex: l.ex };
+  });
+}
 
 function compute_(st) {
   const paid = [0, 0, 0],
@@ -516,6 +602,25 @@ function rows_(name, cols) {
 
 // Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
 // của từng dòng ngay trước khi xoá, lệch thì đọc lại cột ID và làm lại, để không xoá nhầm hay bỏ sót dòng nào.
+// Ghi các món vào cuối "Khoản mua", cùng ngày và người trả.
+function appendItems_(st, date, p, lines) {
+  // Mỗi món thêm chừng 200 ký tự JSON; một món thì giữ đúng giới hạn cũ.
+  if (itemsJson_(st.items).length + 200 * (lines.length - 1) > MAX_ITEMS_TEXT) {
+    throw new Error(
+      'Sổ đã quá dài để lưu vào một dòng lịch sử. Ghi các lần chuyển tiền và chốt sổ trước khi thêm khoản mới.',
+    );
+  }
+  const s = sheet_(SHEET_ITEMS);
+  lines.forEach((l) => {
+    const e = itemError_({ p: p, a: l.a }, l.ex.filter((x) => !x).length);
+    if (e) throw new Error(e);
+  });
+  lines.forEach((l) => {
+    s.appendRow([Utilities.getUuid(), "'" + date, txt_(l.w), p + 1, l.a, !l.ex[0], !l.ex[1], !l.ex[2]]);
+  });
+  checkboxes_(s.getLastRow() - lines.length + 1, lines.length);
+}
+
 function deleteRowsById_(ids) {
   const s = sheet_(SHEET_ITEMS);
   const set = new Set(ids);
@@ -661,6 +766,18 @@ function finishSettle_(p) {
   sheet_(SHEET_SETTINGS).getRange(10, 2).setValue('');
 }
 
+// Sheet chỉ để xem lại: đặt bảo vệ kiểu cảnh báo cho mọi trang của app, để ai sửa tay cũng được hỏi lại trước.
+// Không khoá hẳn được, vì app chạy với quyền của người đang dùng nên ai dùng app cũng phải có quyền sửa.
+// Trang đã có bảo vệ (của app hay do chủ sheet tự đặt) thì giữ nguyên.
+function protectSheets_() {
+  const ss = ss_();
+  [SHEET_ITEMS, SHEET_SETTINGS, SHEET_HISTORY].concat(names_().map(personSheetName_)).forEach((name) => {
+    const s = ss.getSheetByName(name);
+    if (!s || s.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) return;
+    s.protect().setDescription('App quản lý trang này. Hãy thêm, xoá và chốt sổ qua web app.').setWarningOnly(true);
+  });
+}
+
 /* ---------- Trang chi tiêu từng người ---------- */
 
 function personSheetName_(name) {
@@ -781,6 +898,7 @@ function withLock_(fn) {
     if (p) finishSettle_(p);
     if (needsMigration_()) migrateUseColumns_();
     if (personSheetsMissing_()) writePersonSheets_();
+    protectSheets_();
     return fn();
   } finally {
     lock.releaseLock();
@@ -789,9 +907,9 @@ function withLock_(fn) {
 
 /* ---------- Kiểm tra dữ liệu nhập ---------- */
 
-function cleanItem_(input) {
+function cleanItem_(input, where) {
   if (!input || typeof input !== 'object') throw new Error('Dữ liệu khoản mua không hợp lệ.');
-  const w = cleanText_(input.w, 100, 'Món / nơi mua');
+  const w = cleanText_(input.w, 100, (where ? where + ': ' : '') + 'Món / nơi mua');
   const p = person_(input.p);
   const a = amount_(input.a);
   const ex = [0, 1, 2].map((i) => !!(input.ex && input.ex[i] === true));
@@ -800,7 +918,7 @@ function cleanItem_(input) {
     : Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
   const it = { w: w, p: p, a: a, ex: ex, date: date };
   const e = itemError_(it, ex.filter((x) => !x).length);
-  if (e) throw new Error(e);
+  if (e) throw new Error((where ? where + ': ' : '') + e);
   return it;
 }
 
