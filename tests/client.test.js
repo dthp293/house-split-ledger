@@ -141,3 +141,12 @@ test('a successful write clears old errors and messages; a reload on returning t
   assert.match(script, /visibilityState === 'visible' && D && !busy\) load\(true\)/);
   assert.match(script, /\$\('reload'\)\.onclick = \(\) => load\(\);/);
 });
+
+test('each person gets a toggle list of the purchases, with the ones they do not use struck through', () => {
+  assert.match(script, /<details class="person-detail" data-i="\$\{i\}"/);
+  assert.match(script, /class="dgrid ditem\$\{d \? '' : ' off'\}"/);
+  assert.match(script, /\$\{d \? fmt6\(d\.sh\) : 'không dùng'\}/);
+  // Open lists stay open when the page is drawn again.
+  assert.match(script, /const openDetail = new Set\(\[\.\.\.\$\('detail'\)\.querySelectorAll\('details\[open\]'\)\]/);
+  assert.match(html, /\.ditem\.off \.t,[\s\S]*?text-decoration: line-through;/);
+});
