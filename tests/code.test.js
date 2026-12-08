@@ -38,9 +38,18 @@ class FakeSheet {
   getFrozenRows() {
     return this.frozen;
   }
+  // Like Sheets: rows below move down, with their bold rows and groups.
   insertRowsAfter(after, n) {
     assert.ok(after <= this.maxRows);
     this.maxRows += n;
+    if (after < this.rows.length) this.rows.splice(after, 0, ...Array.from({ length: n }, () => []));
+    this.boldRows = new Set([...this.boldRows].map((r) => (r > after ? r + n : r)));
+    this.groups.forEach((g) => {
+      if (g.start > after) g.start += n;
+    });
+  }
+  hideColumns(c) {
+    this.hidden = c;
   }
   getName() {
     return this.name;
@@ -77,6 +86,7 @@ class FakeSheet {
         assert.equal(d, 1);
         assert.ok(!sheet.groups.some((g) => g.start <= r + nr && r <= g.start + g.n), 'group touches another group');
         sheet.groups.push({ start: r, n: nr, collapsed: false });
+        sheet.groupCalls = (sheet.groupCalls || 0) + 1;
         return this;
       },
       getValue() {
@@ -996,8 +1006,11 @@ test('a settle stopped after the remainders are written but before the plan is c
 });
 
 // The rows of one person's spending sheet, with trailing blank cells dropped.
+// Columns A–F of a spending sheet, without blank cells at the end; column G holds the settle IDs.
 const personRows = (name) =>
-  sheets['Chi tiêu - ' + name].rows.map((r) => r.slice(0, 1 + r.findLastIndex((v) => v !== '')));
+  sheets['Chi tiêu - ' + name].rows
+    .map((r) => r.slice(0, 6))
+    .map((r) => r.slice(0, 1 + r.findLastIndex((v) => v !== '')));
 
 test('each person gets a spending sheet with only what they use, one block per settle, newest first', () => {
   app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
@@ -1238,6 +1251,8 @@ test('every sheet of the app gets a warning-only protection once, and existing p
   assert.deepEqual(sheets['Lịch sử chốt'].protections, [{ warningOnly: false, description: 'của chủ sheet' }]);
 });
 
+const groupsOf = (s) => s.groups.map((g) => [g.start, g.n, g.collapsed]).sort((a, b) => a[0] - b[0]);
+
 test('each settle in a spending sheet is a row group: only the newest is open, and rebuilding never stacks groups', () => {
   app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
   settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
@@ -1248,20 +1263,97 @@ test('each settle in a spending sheet is a row group: only the newest is open, a
   const rows = personRows('An');
   // Block headers stay outside the groups and show the total, so closed groups still read well.
   assert.deepEqual(rows[2], ['Chốt sổ 2026-12-05 10:00', '', '', '', 'Phải chịu', '¥30']);
-  assert.deepEqual(
-    s.groups.map((g) => [g.start, g.n, g.collapsed]),
-    [
-      [4, 3, false], // newest: column headers, Trà, total (An doesn't use Bánh)
-      [9, 3, true], // column headers, Kem, total
-      [14, 3, true], // column headers, Gạo, total
-    ],
-  );
+  assert.deepEqual(groupsOf(s), [
+    [4, 3, false], // newest: column headers, Trà, total (An doesn't use Bánh)
+    [9, 3, true], // column headers, Kem, total
+    [14, 3, true], // column headers, Gạo, total
+  ]);
   for (const g of s.groups) assert.match(String(s.rows[g.start - 2][0]), /^Chốt sổ /);
   assert.equal(s.groupControl, 'BEFORE');
   assert.equal(s.getMaxRows(), s.rows.length); // the grid is rebuilt to fit
   app.saveSettings({ names: ['An', 'Bình', 'Chi Mới'] }); // rebuilds every sheet
   assert.equal(s.groups.length, 3);
   assert.equal(d.history.length, 3);
+});
+
+test('a settle adds only its own block: other groups keep how the user left them, and a rerun adds nothing', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
+  settleAll(app.addItem(item(1, 60, undefined, 'Kem')));
+  const s = sheets['Chi tiêu - An'];
+  assert.deepEqual(groupsOf(s), [
+    [4, 3, false],
+    [9, 3, true],
+  ]);
+  s.getRowGroup(9, 1).expand(); // the user opens the older settle
+  const calls = s.groupCalls;
+  settleAll(app.addItem(item(2, 90, undefined, 'Trà')));
+  assert.equal(s.groupCalls, calls + 1); // one new group, however long the history is
+  assert.deepEqual(groupsOf(s), [
+    [4, 3, false], // Trà: new and open
+    [9, 3, true], // Kem: was the newest, now closed
+    [14, 3, false], // Gạo: still open, as the user left it
+  ]);
+  const ids = sheets['Lịch sử chốt'].rows.slice(1).map((r) => r[7]);
+  assert.deepEqual(
+    [3, 8, 13].map((r) => s.rows[r - 1][6]),
+    ids.slice().reverse(),
+  );
+  assert.deepEqual(
+    [...s.boldRows].sort((a, b) => a - b),
+    [1, 3, 4, 6, 8, 9, 11, 13, 14, 16],
+  );
+  assert.equal(s.hidden, 7);
+  // Running the same settle again (as after a stop) changes nothing.
+  const before = JSON.stringify([s.rows, s.groups]);
+  ctx.writePersonSheets_(ids[2]);
+  assert.equal(JSON.stringify([s.rows, s.groups]), before);
+  // The same rows as a rebuild from the history.
+  const added = personRows('An');
+  ctx.writePersonSheets_();
+  assert.deepEqual(personRows('An'), added);
+});
+
+test('a block insert stopped before its settle ID is written is redone as a full rebuild', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
+  const d = payAll(app.addItem(item(1, 60, undefined, 'Kem')));
+  const s = sheets['Chi tiêu - An'];
+  const getRowGroup = s.getRowGroup.bind(s);
+  s.getRowGroup = () => {
+    s.getRowGroup = getRowGroup;
+    throw new Error('Exceeded maximum execution time');
+  };
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
+  assert.ok(!s.rows[2][6]); // the new block is there, but without its ID
+  app.getData();
+  assert.equal(sheets['Cài đặt'].rows[9][1], '');
+  assert.deepEqual(groupsOf(s), [
+    [4, 3, false],
+    [9, 3, true],
+  ]);
+  assert.equal(personRows('An').filter((r) => String(r[0]).startsWith('Chốt sổ')).length, 2);
+});
+
+test('a spending sheet left empty by a stopped rebuild is written again on the next load', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
+  sheets['Chi tiêu - Bình'].rows = []; // cleared, then the script stopped
+  app.getData();
+  assert.equal(personRows('Bình')[0][0], 'Chi tiêu của Bình');
+  assert.equal(personRows('Bình')[4][1], 'Gạo');
+});
+
+test('blank rows in the settle history are not counted or shown', () => {
+  settleAll(app.addItem(item(0, 100)));
+  settleAll(app.addItem(item(0, 200)));
+  sheets['Lịch sử chốt'].rows.push(['', '', '', '', '', '', '', '']);
+  const d = app.getData();
+  assert.equal(d.historyCount, 2);
+  assert.deepEqual(
+    d.history.map((h) => h.total),
+    [200, 100],
+  );
 });
 
 test('the page gets only the three latest settles, newest first, and how many there are in all', () => {
