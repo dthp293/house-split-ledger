@@ -342,6 +342,61 @@
         padding-top: 8px;
         margin-top: 8px;
       }
+      /* Chi tiết từng người: mỗi người một danh sách mở/đóng, cùng kiểu với danh sách khoản mua. */
+      .person-detail {
+        border-top: 1px solid var(--line);
+        padding: 8px 0;
+      }
+      .person-detail summary .note {
+        font-weight: 400;
+      }
+      .dgrid {
+        display: grid;
+        grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 1fr);
+        gap: 10px;
+        align-items: center;
+      }
+      .dgrid .r {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .dgrid.thead {
+        margin-top: 6px;
+      }
+      .ditem {
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .ditem .t {
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+      .ditem .m {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .ditem.off .t,
+      .ditem.off .d-p,
+      .ditem.off .d-a,
+      .ditem.off .d-n {
+        text-decoration: line-through;
+        color: var(--muted);
+      }
+      .ditem .d-s {
+        font-weight: 600;
+      }
+      .ditem.off .d-s {
+        font-weight: 400;
+        color: var(--muted);
+      }
+      .dtotal {
+        padding-top: 7px;
+        font-weight: 600;
+      }
+      .dtotal .d-s {
+        grid-column: 5;
+      }
       .drow {
         display: flex;
         justify-content: space-between;
@@ -397,6 +452,36 @@
         }
         .c-x {
           grid-area: x;
+        }
+        .dgrid {
+          grid-template-columns: minmax(0, 1fr) auto auto;
+          grid-template-areas: 'w w s' 'p a n';
+          gap: 2px 10px;
+        }
+        .d-w {
+          grid-area: w;
+        }
+        .d-p {
+          grid-area: p;
+          font-size: 13px;
+          color: var(--muted);
+        }
+        .d-a {
+          grid-area: a;
+          font-size: 13px;
+        }
+        .d-n {
+          grid-area: n;
+          font-size: 13px;
+        }
+        .d-s {
+          grid-area: s;
+        }
+        .dtotal .d-w {
+          grid-area: w;
+        }
+        .dtotal .d-s {
+          grid-area: s;
         }
         .add-row {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -511,10 +596,10 @@
               <button id="confirm-yes" class="primary">Chốt sổ</button><button id="confirm-no">Huỷ</button>
             </div>
           </div>
-          <details>
-            <summary>Chi tiết từng người</summary>
+          <div>
+            <div class="lbl">Chi tiết từng người</div>
             <div id="detail"></div>
-          </details>
+          </div>
         </section>
 
         <section aria-labelledby="h-hist">
@@ -739,12 +824,28 @@
             return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${amt(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
           })
           .join('');
-        // detail
+        // detail: mỗi người một danh sách mở/đóng, giữ trạng thái mở khi vẽ lại
+        const openDetail = new Set([...$('detail').querySelectorAll('details[open]')].map((el) => el.dataset.i));
+        const okList = buys.filter((it) => !R.errors[it.id]);
         $('detail').innerHTML = [0, 1, 2]
-          .map(
-            (i) =>
-              `<div class="hist"><strong>${esc(nm(i))}</strong>${R.detail[i].map((d) => `<div class="drow num"><span>${esc(d.w)}: ${yen(d.a)} ÷ ${d.n}</span><span>${fmt6(d.sh)}</span></div>`).join('') || '<div class="note">Không dùng chung khoản nào.</div>'}<div class="drow num"><strong>Tổng phải chịu</strong><strong>${fmt6(R.owe[i])}</strong></div></div>`,
-          )
+          .map((i) => {
+            const share = new Map(R.detail[i].map((d) => [d.id, d]));
+            const rows = okList
+              .map((it) => {
+                const d = share.get(it.id);
+                const users = it.ex.filter((x) => !x).length;
+                return `<div class="dgrid ditem${d ? '' : ' off'}"${d ? '' : ` title="${esc(nm(i))} không dùng"`}><div class="d-w"><div class="t">${esc(it.w)}</div><div class="m">${esc(it.date)}</div></div>
+      <div class="d-p" title="Người trả">${esc(nm(it.p) ?? '?')}</div><div class="d-a r num">${amt(it.a)}</div>
+      <div class="d-n r num" title="Số người dùng">÷ ${users}</div><div class="d-s r num">${d ? fmt6(d.sh) : 'không dùng'}</div></div>`;
+              })
+              .join('');
+            return `<details class="person-detail" data-i="${i}"${openDetail.has(String(i)) ? ' open' : ''}><summary>${esc(nm(i))} <span class="note">· dùng ${R.detail[i].length}/${okList.length} khoản · phải chịu ${fmt6(R.owe[i])}</span></summary>
+      ${
+        okList.length
+          ? `<div class="dgrid thead"><span>Món / nơi mua</span><span>Ai trả</span><span class="r">Số tiền</span><span class="r">Chia</span><span class="r">Phần của ${esc(nm(i))}</span></div>${rows}<div class="dgrid dtotal"><div class="d-w">Tổng phải chịu</div><div class="d-s r num">${fmt6(R.owe[i])}</div></div>`
+          : '<p class="note">Chưa có khoản mua nào trong kỳ này.</p>'
+      }</details>`;
+          })
           .join('');
         // history
         $('history').innerHTML = D.history.length

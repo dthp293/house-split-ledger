@@ -26,6 +26,7 @@ class FakeSheet {
     this.maxRows = 1000; // rows in the grid, like a new Google Sheet
     this.frozen = 0;
     this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
+    this.boldRows = new Set();
   }
   getMaxRows() {
     return this.maxRows;
@@ -96,6 +97,30 @@ class FakeSheet {
   setFrozenRows(n) {
     this.frozen = n;
   }
+  clear() {
+    this.rows = [];
+    this.boldRows = new Set();
+  }
+  // Only whole rows such as 'A3:F3' are used by the app.
+  getRangeList(a1s) {
+    const sheet = this;
+    return {
+      setFontWeight(w) {
+        assert.equal(w, 'bold');
+        a1s.forEach((a1) => {
+          const m = /^A(\d+):F\1$/.exec(a1);
+          assert.ok(m, a1);
+          sheet.boldRows.add(+m[1]);
+        });
+      },
+    };
+  }
+  setName(n) {
+    assert.ok(!this.book[n], 'a sheet named ' + n + ' already exists');
+    delete this.book[this.name];
+    this.book[n] = this;
+    this.name = n;
+  }
 }
 
 let app;
@@ -109,7 +134,12 @@ function beforeEachReset() {
   let uid = 0;
   const spreadsheet = {
     getSheetByName: (n) => sheets[n] || null,
-    insertSheet: (n) => (sheets[n] = new FakeSheet(n)),
+    insertSheet: (n) => {
+      assert.ok(!sheets[n], 'a sheet named ' + n + ' already exists');
+      sheets[n] = new FakeSheet(n);
+      sheets[n].book = sheets;
+      return sheets[n];
+    },
     getSpreadsheetTimeZone: () => 'Asia/Tokyo',
   };
   ctx = {
@@ -155,9 +185,16 @@ function addSample() {
   return app.addItem(item(2, 2150, undefined, 'Rau'));
 }
 
-test('first run creates the three sheets with default settings', () => {
+test('first run creates the three sheets, one spending sheet per person, and default settings', () => {
   const d = app.getData();
-  assert.deepEqual(Object.keys(sheets).sort(), ['Cài đặt', 'Khoản mua', 'Lịch sử chốt']);
+  assert.deepEqual(Object.keys(sheets).sort(), [
+    'Chi tiêu - Bạn A',
+    'Chi tiêu - Bạn B',
+    'Chi tiêu - Tôi',
+    'Cài đặt',
+    'Khoản mua',
+    'Lịch sử chốt',
+  ]);
   assert.deepEqual(d.names, ['Tôi', 'Bạn A', 'Bạn B']);
   assert.equal(d.step, 1);
   assert.deepEqual(d.carry, [0, 0, 0]);
@@ -917,4 +954,118 @@ test('a settle stopped after the remainders are written but before the plan is c
   const next = app.addItem(item(0, 600));
   assert.equal(next.history.length, 1);
   assert.deepEqual(next.carry, [-4, 2, 2]);
+});
+
+// The rows of one person's spending sheet, with trailing blank cells dropped.
+const personRows = (name) =>
+  sheets['Chi tiêu - ' + name].rows.map((r) => r.slice(0, 1 + r.findLastIndex((v) => v !== '')));
+
+test('each person gets a spending sheet with only what they use, one block per settle, newest first', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  app.addItem(item(0, 300, [false, false, false], 'Gạo'));
+  app.addItem(item(1, 100, [false, true, false], 'Rau'));
+  settleAll(app.addItem(item(2, 50, [true, false, true], 'Bánh')));
+  settleAll(app.addItem(item(0, 600, [false, false, true], 'Thịt')));
+
+  const block = (when, rows, total) => [
+    ['Chốt sổ ' + when],
+    ['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥)', 'Số người dùng', 'Phần của An'],
+    ...rows,
+    ['', 'Tổng phải chịu', '', '', '', total],
+    [],
+  ];
+  const an = personRows('An');
+  assert.equal(an[0][0], 'Chi tiêu của An');
+  assert.deepEqual(an.slice(2), [
+    ...block('2026-12-05 10:00', [['2026-12-01', 'Thịt', 'An', 600, 2, '¥300']], '¥300'),
+    ...block(
+      '2026-12-05 10:00',
+      [
+        ['2026-12-01', 'Gạo', 'An', 300, 3, '¥100'],
+        ['2026-12-01', 'Rau', 'Bình', 100, 2, '¥50'],
+      ],
+      '¥150',
+    ),
+  ]);
+  // Bình doesn't use the vegetables, so they are left out; transfers never show.
+  const binh = personRows('Bình');
+  assert.deepEqual(binh[10], ['2026-12-01', 'Bánh', 'Chi', 50, 1, '¥50']);
+  assert.equal(binh.flat().filter((v) => String(v).startsWith('pay:')).length, 0);
+  assert.ok(!binh.some((r) => r[1] === 'Rau'));
+  // Headers and totals are bold.
+  assert.deepEqual(
+    [...sheets['Chi tiêu - An'].boldRows].sort((a, b) => a - b),
+    [1, 3, 4, 6, 8, 9, 12],
+  );
+});
+
+test('shares in the spending sheets keep sixths of a yen, and a person who used nothing gets a note', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 100, [false, false, false], 'Trà')));
+  assert.deepEqual(personRows('An')[4], ['2026-12-01', 'Trà', 'An', 100, 3, '¥33⅓']);
+  assert.deepEqual(personRows('An')[5], ['', 'Tổng phải chịu', '', '', '', '¥33⅓']);
+  settleAll(app.addItem(item(0, 100, [false, true, true], 'Sữa')));
+  assert.deepEqual(personRows('Bình').slice(4, 6), [
+    ['', 'Không dùng chung khoản nào.'],
+    ['', 'Tổng phải chịu', '', '', '', '¥0'],
+  ]);
+});
+
+test('spending sheets are rebuilt from the history, so older settles appear after an update', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(1, 90, [false, false, false], 'Dầu ăn')));
+  // Code from before this feature: no spending sheets yet, and a history row whose JSON is broken.
+  for (const n of ['An', 'Bình', 'Chi']) delete sheets['Chi tiêu - ' + n];
+  sheets['Lịch sử chốt'].rows.push(['2026-12-06 09:00', 1, 10, 'x', '[0,0,0]', '[0,0,0]', 'not json', 'old']);
+  app.getData();
+  const an = personRows('An');
+  assert.deepEqual(an.slice(2, 4), [['Chốt sổ 2026-12-06 09:00'], an[3]]);
+  assert.deepEqual(an[4], ['', 'Không đọc được danh sách khoản của lần chốt này.']);
+  assert.deepEqual(an[8], ['2026-12-01', 'Dầu ăn', 'Bình', 90, 3, '¥30']);
+});
+
+test('renaming people renames their spending sheets, even when two people swap names', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 60, [false, true, true], 'Kem')));
+  const anSheet = sheets['Chi tiêu - An'];
+  app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
+  assert.equal(sheets['Chi tiêu - Bình'], anSheet); // same tab, renamed
+  assert.equal(personRows('Bình')[0][0], 'Chi tiêu của Bình');
+  assert.deepEqual(personRows('Bình')[4], ['2026-12-01', 'Kem', 'Bình', 60, 1, '¥60']);
+  assert.equal(personRows('An')[4][1], 'Không dùng chung khoản nào.');
+  assert.deepEqual(
+    Object.keys(sheets).filter((n) => n.startsWith('~')),
+    [],
+  );
+});
+
+test('a tab of the same name made by someone else is never overwritten', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  delete sheets['Chi tiêu - An'];
+  const own = ctx.SpreadsheetApp.getActiveSpreadsheet().insertSheet('Chi tiêu - An');
+  own.rows = [['Sổ riêng của An'], ['giữ nguyên']];
+  const s = settleAll(app.addItem(item(0, 300)));
+  assert.equal(s.history.length, 1); // settling still works
+  assert.deepEqual(own.rows, [['Sổ riêng của An'], ['giữ nguyên']]);
+  assert.equal(personRows('Bình')[4][1], 'Món');
+});
+
+test('a settle stopped before the spending sheets are written still writes them', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  const d = payAll(app.addItem(item(0, 300, undefined, 'Nước')));
+  const s = sheets['Chi tiêu - Chi'];
+  const getRangeList = s.getRangeList.bind(s);
+  let fail = true;
+  s.getRangeList = (a1s) => {
+    if (fail) {
+      fail = false;
+      throw new Error('Exceeded maximum execution time');
+    }
+    return getRangeList(a1s);
+  };
+  assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
+  app.getData();
+  assert.equal(sheets['Cài đặt'].rows[9][1], '');
+  assert.deepEqual(personRows('Chi')[4], ['2026-12-01', 'Nước', 'An', 300, 3, '¥100']);
+  assert.equal(app.getData().history.length, 1);
 });

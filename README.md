@@ -38,7 +38,7 @@ Use a personal Google account.
 6. Send them the web app URL. Each person allows access once, the first time they open it.
 7. Open the app and set the three names under **Cài đặt** (Settings) at the bottom.
 
-On first use the app creates three sheets: "Khoản mua" (purchases), "Cài đặt" (settings) and "Lịch sử chốt" (settlement history).
+On first use the app creates "Khoản mua" (purchases), "Cài đặt" (settings) and "Lịch sử chốt" (settlement history), plus one "Chi tiêu - <name>" (spending) sheet per person.
 
 ### Check who can see the data
 
@@ -71,10 +71,11 @@ Do everything in the web app. The Google Sheet is where the data and the settlem
 
 1. **Add a purchase** under **Khoản mua chưa chốt** (unsettled purchases): pick the date, type what was bought or where, choose who paid, enter the amount in whole yen and untick anyone who doesn't use it. Press **Thêm** (Add).
 2. **Delete a wrong purchase** with **✕** on its row, then **Xoá** (Delete) to confirm. Once a period is settled, its purchases can no longer be deleted.
-3. **Check the result** under **Kết quả** (Result): each person's balance, and the transfers needed to even up. **Chi tiết từng người** (details per person) shows each person's share of every purchase.
+3. **Check the result** under **Kết quả** (Result): each person's balance, and the transfers needed to even up. **Chi tiết từng người** (details per person) has one list per person that opens on a click: every purchase of the period with that person's share, and the ones they don't use struck through.
 4. **Record each transfer** after sending the money: press **Đã chuyển** (paid) next to it, change the amount if a different amount was sent, and press **Ghi đã chuyển** (record). A transfer that isn't in the list, such as one sent to the wrong person, goes through **Ghi một lần chuyển khác…** (record another transfer). Recorded transfers are listed under **Đã chuyển kỳ này** (paid this period); **Hoàn tác** (undo) removes a wrong one.
 5. **Settle** with **Chốt sổ** once no transfers are left. Check the transfers listed in the confirm box, then press **Chốt sổ** again. The period moves to **Lịch sử chốt sổ** (settlement history) and a new period starts with the remainders.
-6. **Settings** at the bottom of the page change the three names. The rounding step can only be changed in cell B4 of the "Cài đặt" sheet; change it right after a settlement, when there are no recorded transfers yet.
+6. **Look back at what each person spent** in their "Chi tiêu - <name>" sheet: one block per settlement, newest first, listing the purchases that person used, the share of each and the total. The app rewrites these sheets from "Lịch sử chốt" after every settlement and every change of names, so they include settlements made before this feature and follow renames.
+7. **Settings** at the bottom of the page change the three names. The rounding step can only be changed in cell B4 of the "Cài đặt" sheet; change it right after a settlement, when there are no recorded transfers yet.
 
 The page reloads its data when you come back to the tab. Press **Tải lại** (reload) to load it at any time. If someone else changed the data in the meantime, the app refuses the write, shows an error and loads the new numbers; check them and try again.
 
@@ -105,6 +106,7 @@ Most of these points only matter if someone edits the sheet by hand.
 - The three names must be different.
 - Payer and amount cells must hold numbers. A cell edited to text, a date or a checkbox value is shown as an error on that row.
 - Settling needs every transfer recorded, so the period stays open until everyone has paid. A period holds up to roughly 300 purchases; after that the app asks to record the transfers and settle before adding more.
+- Don't edit the "Chi tiêu - <name>" sheets; the app overwrites them. A tab of the same name that you made yourself (cell A1 not starting with "Chi tiêu của") is left alone and not updated. Names changed by hand in the "Cài đặt" sheet get new spending sheets, and the old ones stay until you delete them.
 - Each row in "Lịch sử chốt" stores that settlement's purchases as JSON in its last column, so a settlement can be checked or restored. Recorded transfers are in the same list with the same fields: their `id` starts with `pay:`, `p` is the sender, `a` the amount and the receiver is the only person in `ex` marked `false`. Leave them out when adding up spending. Google Sheets' own version history (File → Version history) records every change as well.
 - Keep the web app URL, the spreadsheet ID and any spending data out of this repository.
 

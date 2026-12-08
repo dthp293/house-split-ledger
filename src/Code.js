@@ -33,6 +33,11 @@ const SETTINGS_LABELS = [
   'Phiên bản dữ liệu',
 ];
 const PENDING_LABEL = 'Lần chốt đang ghi (app tự quản lý)';
+// Mỗi người một trang liệt kê các khoản mình dùng, nhóm theo từng lần chốt. App viết lại cả trang từ
+// "Lịch sử chốt" sau mỗi lần chốt hay đổi tên, nên trang luôn khớp lịch sử; ô A1 đánh dấu trang do app ghi.
+const PERSON_PREFIX = 'Chi tiêu - ';
+const PERSON_MARK = 'Chi tiêu của ';
+const PERSON_HEADERS = ['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥)', 'Số người dùng'];
 // Một ô của Google Sheets chứa tối đa 50.000 ký tự.
 const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
@@ -56,7 +61,7 @@ function doGet() {
 function getData() {
   setup_();
   // Một lần chốt trước bị dừng giữa chừng, hoặc sheet còn cột kiểu cũ: xử lý xong rồi mới trả dữ liệu.
-  if (pending_() || needsMigration_()) return withLock_(() => pack_(read_()));
+  if (pending_() || needsMigration_() || personSheetsMissing_()) return withLock_(() => pack_(read_()));
   // Đọc không khoá: nếu đúng lúc đó có người đang chốt, các trang có thể bị đọc ở hai thời điểm khác nhau.
   // Khi phiên bản đổi hoặc một lần chốt bắt đầu trong lúc đọc, đọc lại trong khoá cho chắc.
   const st = read_();
@@ -165,6 +170,8 @@ function saveSettings(input) {
     sheet_(SHEET_ITEMS)
       .getRange(1, 6, 1, 3)
       .setValues([useHeaders_(names)]);
+    renamePersonSheets_(st.names, names);
+    writePersonSheets_();
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -276,7 +283,7 @@ function compute_(st) {
     [0, 1, 2].forEach((i) => {
       if (!it.ex[i]) {
         owe[i] += sh;
-        detail[i].push({ w: it.w, a: it.a, n: n, sh: sh });
+        detail[i].push({ id: it.id, w: it.w, a: it.a, n: n, sh: sh });
       }
     });
   });
@@ -648,7 +655,108 @@ function finishSettle_(p) {
   sheet_(SHEET_SETTINGS)
     .getRange(5, 2, 4, 1)
     .setValues(p.carry.map((v) => [v]).concat([[p.version]]));
+  // Viết lại cả trang nên chạy lại bao nhiêu lần cũng vậy; làm trước khi xoá kế hoạch để lần dừng giữa chừng
+  // cũng được làm nốt.
+  writePersonSheets_();
   sheet_(SHEET_SETTINGS).getRange(10, 2).setValue('');
+}
+
+/* ---------- Trang chi tiêu từng người ---------- */
+
+function personSheetName_(name) {
+  return PERSON_PREFIX + name;
+}
+
+function personSheetsMissing_() {
+  const ss = ss_();
+  return names_().some((n) => !ss.getSheetByName(personSheetName_(n)));
+}
+
+// Trang trùng tên mà ô A1 có chữ khác dấu của app là trang người dùng tự tạo: bỏ qua, không ghi đè.
+// Không báo lỗi, vì lỗi ở đây sẽ chặn cả lần chốt sổ.
+function isOwnPersonSheet_(sheet) {
+  const a1 = String(sheet.getRange(1, 1).getValue());
+  return a1 === '' || a1.indexOf(PERSON_MARK) === 0;
+}
+
+// Đổi tên trang theo tên mới. Đổi qua tên tạm trước, để hai người đổi tên cho nhau vẫn được.
+function renamePersonSheets_(oldNames, newNames) {
+  const ss = ss_();
+  const moves = [];
+  [0, 1, 2].forEach((i) => {
+    if (oldNames[i] === newNames[i]) return;
+    const s = ss.getSheetByName(personSheetName_(oldNames[i]));
+    if (!s || !isOwnPersonSheet_(s)) return;
+    s.setName('~' + Utilities.getUuid());
+    moves.push([s, personSheetName_(newNames[i])]);
+  });
+  moves.forEach(([s, name]) => {
+    if (!ss.getSheetByName(name)) s.setName(name);
+  });
+}
+
+// ⅙ yên dưới dạng chữ, ví dụ 6004 → "¥1,000⅔".
+function yen6_(u) {
+  const w = Math.floor(u / 6),
+    r = u % 6;
+  return '¥' + (w || !r ? w.toLocaleString('en-US') : '') + ['', '⅙', '⅓', '½', '⅔', '⅚'][r];
+}
+
+// Các dòng của trang chi tiêu người i: mỗi lần chốt một khối, mới nhất ở trên.
+function personRows_(i, names, history) {
+  const rows = [
+    [
+      txt_(PERSON_MARK + names[i]),
+      txt_('App tự ghi lại sau mỗi lần chốt sổ. Đừng sửa tay: mọi thay đổi sẽ bị ghi đè.'),
+    ],
+    [],
+  ];
+  const bold = [1];
+  history
+    .slice()
+    .reverse()
+    .forEach((h) => {
+      bold.push(rows.length + 1, rows.length + 2);
+      rows.push([txt_('Chốt sổ ' + h.when)]);
+      rows.push(PERSON_HEADERS.concat(['Phần của ' + names[i]]).map(txt_));
+      if (!Array.isArray(h.items)) {
+        rows.push(['', txt_('Không đọc được danh sách khoản của lần chốt này.')]);
+      } else {
+        let total = 0;
+        h.items.forEach((it) => {
+          if (!it || isPay_(it.id) || !Array.isArray(it.ex) || it.ex[i] !== false) return;
+          const n = it.ex.filter((x) => x === false).length;
+          if (typeof it.a !== 'number' || !Number.isInteger(it.a) || it.a <= 0 || n < 1 || n > 3) return;
+          const sh = (6 * it.a) / n;
+          total += sh;
+          rows.push([txt_(it.date), txt_(it.w), txt_(names[it.p] || '?'), it.a, n, txt_(yen6_(sh))]);
+        });
+        if (!total) rows.push(['', txt_('Không dùng chung khoản nào.')]);
+        bold.push(rows.length + 1);
+        rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yen6_(total))]);
+      }
+      rows.push([]);
+    });
+  return {
+    values: rows.map((r) => r.concat(['', '', '', '', '', '']).slice(0, 6)),
+    bold: bold,
+  };
+}
+
+function writePersonSheets_() {
+  const ss = ss_();
+  const names = names_();
+  const history = rows_(SHEET_HISTORY, 8).map((r) => ({ when: String(r[0]), items: safeJson_(r[6]) }));
+  names.forEach((name, i) => {
+    const title = personSheetName_(name);
+    const s = ss.getSheetByName(title) || ss.insertSheet(title);
+    if (!isOwnPersonSheet_(s)) return;
+    const out = personRows_(i, names, history);
+    s.clear();
+    if (s.getMaxRows() < out.values.length) s.insertRowsAfter(s.getMaxRows(), out.values.length - s.getMaxRows());
+    s.getRange(1, 1, out.values.length, 6).setValues(out.values);
+    s.getRangeList(out.bold.map((r) => 'A' + r + ':F' + r)).setFontWeight('bold');
+  });
 }
 
 function pack_(st) {
@@ -672,6 +780,7 @@ function withLock_(fn) {
     const p = pending_();
     if (p) finishSettle_(p);
     if (needsMigration_()) migrateUseColumns_();
+    if (personSheetsMissing_()) writePersonSheets_();
     return fn();
   } finally {
     lock.releaseLock();
