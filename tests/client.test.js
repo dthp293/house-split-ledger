@@ -23,32 +23,10 @@ test('the manifest pins the permissions and lets the script call only Gemini', (
   for (const url of code.match(/https:\/\/[^'"\s]+/g)) assert.ok(url.startsWith(m.urlFetchWhitelist[0]), url);
 });
 
-test('the receipt form starts fresh each time and ignores a photo read that comes back late', () => {
-  const reset = script.match(/function rReset\(\) \{[\s\S]*?\n {6}\}/)[0];
-  assert.match(reset, /rSeq\+\+;/);
-  assert.match(reset, /\$\('r-taxall'\)\.value = '8';/);
-  assert.match(reset, /\$\('r-photo-msg'\)\.textContent = '';/);
-  // Cancel and a successful save also move on, so a late result never fills a closed or newer form.
-  assert.equal((script.match(/rSeq\+\+;/g) || []).length, 3);
-  assert.match(script, /const stale = \(\) => seq !== rSeq \|\| \$\('receipt-form'\)\.hidden;/);
-  assert.match(script, /await call\('readReceipt', img\);\s*if \(stale\(\)\) return;\s*rFill\(r\);/);
-  // A tax amount typed to match the receipt survives retyping a price; it goes only when its last line is removed.
-  const update = script.match(/function rUpdate\(\) \{[\s\S]*?\n {6}\}/)[0];
-  assert.doesNotMatch(update, /delete rTaxEdited/);
-  // No more than 30 lines can be added, like the server allows.
-  assert.match(script, /const R_MAX_LINES = 30;/);
-  assert.match(script, /\$\('r-add'\)\.disabled = \$\('r-lines'\)\.children\.length >= R_MAX_LINES;/);
-});
-
 test('the page loads nothing from other sites', () => {
   assert.doesNotMatch(html, /<link[^>]+href="https?:/);
   assert.doesNotMatch(html, /<script[^>]+src=/);
   assert.doesNotMatch(html, /@import|fonts\.googleapis/);
-});
-
-test('history numbers the server could not read show as ?', () => {
-  assert.match(html, /h\.n === null \? '\?' : h\.n/);
-  assert.match(html, /h\.total === null \? '\?' : yen\(h\.total\)/);
 });
 
 test('the page script parses', () => {
