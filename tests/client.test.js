@@ -12,6 +12,34 @@ const end = html.lastIndexOf('</script>');
 assert.ok(start >= 0 && end > start, 'src/index.html has one inline <script>');
 const script = html.slice(start + '<script>'.length, end);
 
+test('the manifest pins the permissions and lets the script call only Gemini', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'appsscript.json'), 'utf8'));
+  assert.deepEqual(m.oauthScopes, [
+    'https://www.googleapis.com/auth/spreadsheets.currentonly',
+    'https://www.googleapis.com/auth/script.external_request',
+  ]);
+  assert.deepEqual(m.urlFetchWhitelist, ['https://generativelanguage.googleapis.com/']);
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8');
+  for (const url of code.match(/https:\/\/[^'"\s]+/g)) assert.ok(url.startsWith(m.urlFetchWhitelist[0]), url);
+});
+
+test('the receipt form starts fresh each time and ignores a photo read that comes back late', () => {
+  const reset = script.match(/function rReset\(\) \{[\s\S]*?\n {6}\}/)[0];
+  assert.match(reset, /rSeq\+\+;/);
+  assert.match(reset, /\$\('r-taxall'\)\.value = '8';/);
+  assert.match(reset, /\$\('r-photo-msg'\)\.textContent = '';/);
+  // Cancel and a successful save also move on, so a late result never fills a closed or newer form.
+  assert.equal((script.match(/rSeq\+\+;/g) || []).length, 3);
+  assert.match(script, /const stale = \(\) => seq !== rSeq \|\| \$\('receipt-form'\)\.hidden;/);
+  assert.match(script, /await call\('readReceipt', img\);\s*if \(stale\(\)\) return;\s*rFill\(r\);/);
+  // A tax amount typed to match the receipt survives retyping a price; it goes only when its last line is removed.
+  const update = script.match(/function rUpdate\(\) \{[\s\S]*?\n {6}\}/)[0];
+  assert.doesNotMatch(update, /delete rTaxEdited/);
+  // No more than 30 lines can be added, like the server allows.
+  assert.match(script, /const R_MAX_LINES = 30;/);
+  assert.match(script, /\$\('r-add'\)\.disabled = \$\('r-lines'\)\.children\.length >= R_MAX_LINES;/);
+});
+
 test('the page loads nothing from other sites', () => {
   assert.doesNotMatch(html, /<link[^>]+href="https?:/);
   assert.doesNotMatch(html, /<script[^>]+src=/);
@@ -283,7 +311,9 @@ test('a receipt photo is shrunk, read without touching the data, and only fills 
   // Tax is not taken from the photo.
   assert.doesNotMatch(fill, /l\.tax/);
   // The total is compared with the printed 合計.
-  assert.match(script, /'Khớp với 合計 in trên hoá đơn \('/);
+  // Gemini reads 合計 too, so a match is only described as matching what Gemini read.
+  assert.match(script, /'Khớp với 合計 Gemini đọc được \('/);
+  assert.doesNotMatch(script, /合計 in trên hoá đơn/);
 });
 
 test('history shows the latest settles and says how many older ones are in the sheet', () => {

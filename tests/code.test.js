@@ -71,6 +71,9 @@ class FakeSheet {
         return out;
       },
       setValues(values) {
+        // Like Sheets: writing past the last row of the grid fails.
+        assert.ok(r - 1 + values.length <= sheet.maxRows, 'range is outside the grid');
+        if (sheet.failSetValues) throw new Error('Service Spreadsheets timed out');
         values.forEach((row, i) => {
           rows[r - 1 + i] = rows[r - 1 + i] || [];
           row.forEach((x, j) => {
@@ -1127,6 +1130,53 @@ test('a settle plan edited in the sheet is refused as broken and nothing is writ
   assert.deepEqual(g.carry, [-4, 2, 2]);
 });
 
+test('a well-formed plan pasted by hand is refused unless it matches the version and the history', () => {
+  settleAll(app.addItem(item(0, 600)));
+  const d = app.addItem(item(1, 300));
+  const settings = sheets['Cài đặt'];
+  const hist = sheets['Lịch sử chốt'].rows[1];
+  const version = Number(settings.rows[7][1]);
+  const snapshot = () => JSON.stringify(Object.values(sheets).map((x) => [x.name, x.rows]));
+  const base = { when: 'x', tx: 'x', total: 0, before: [0, 0, 0], carry: [0, 0, 0] };
+  const plans = [
+    // Reuses an old settle's ID to delete someone's purchase without a history row of its own.
+    { ...base, id: String(hist[7]), ids: [d.items[0].id], carry: JSON.parse(hist[5]), version: version + 1 },
+    // The same, shifting the remainders as well.
+    { ...base, id: String(hist[7]), ids: [], carry: [500, -500, 0], version: version + 1 },
+    // A new ID but a version that doesn't follow the data.
+    { ...base, id: 'new', ids: [d.items[0].id], version: version + 5 },
+    { ...base, id: 'new', ids: [d.items[0].id], version: version - 1 },
+  ];
+  for (const plan of plans) {
+    settings.rows[9][1] = JSON.stringify(plan);
+    const before = snapshot();
+    assert.throws(() => app.getData(), /bị hỏng/, JSON.stringify(plan));
+    assert.equal(snapshot(), before, JSON.stringify(plan));
+  }
+  settings.rows[9][1] = '';
+  assert.equal(app.getData().items.length, 1);
+});
+
+test('someone without access to the sheet never takes the write lock', () => {
+  app.getData();
+  let locked = 0;
+  ctx.LockService.getScriptLock = () => ({ tryLock: () => ++locked > 0, releaseLock() {} });
+  const real = ctx.SpreadsheetApp.getActiveSpreadsheet;
+  ctx.SpreadsheetApp.getActiveSpreadsheet = () => {
+    throw new Error('no access');
+  };
+  for (const call of [
+    () => app.addItem(item(0, 100)),
+    () => app.deleteItem('x'),
+    () => app.saveSettings({ names: ['A', 'B', 'C'] }),
+    () => app.settle(0, {}),
+  ]) {
+    assert.throws(call, /no access/);
+  }
+  assert.equal(locked, 0);
+  ctx.SpreadsheetApp.getActiveSpreadsheet = real;
+});
+
 test('a settle plan written by older code, without the amounts or purchase count, is still finished', () => {
   const plan = settleStoppedAtPlan();
   delete plan.m;
@@ -1361,9 +1411,43 @@ test('a receipt taxes each rate once on its total and splits it so the items add
     ],
   );
   assert.equal(d.result.total, 121 + 120 + 480 + 5);
-  assert.equal(d.version, before.version + 1); // one write for the whole receipt
+  assert.equal(d.version, before.version + 1);
   assert.equal(new Set(d.items.map((it) => it.id)).size, 4);
   for (let r = 2; r <= 5; r++) assert.ok(sheets['Khoản mua'].checkboxRows.has(r));
+});
+
+test('a receipt is written in one step: a failure saves no line, and a full grid gets more rows', () => {
+  const before = app.getData();
+  const lines = [
+    ['A', '100', '8', [false, false, false]],
+    ['B', '200', '8', [false, false, false]],
+    ['C', '300', '10', [false, false, false]],
+  ];
+  const s = sheets['Khoản mua'];
+  s.failSetValues = true;
+  assert.throws(() => receipt(lines), /timed out/);
+  s.failSetValues = false;
+  assert.equal(app.getData().items.length, 0);
+  assert.equal(app.getData().version, before.version);
+  // A retry saves each line once.
+  receipt(lines);
+  assert.equal(app.getData().items.length, 3);
+  // The grid ends right after the last row: rows are added instead of writing outside it.
+  s.maxRows = s.rows.length;
+  const d = receipt(lines);
+  assert.equal(d.items.length, 6);
+  for (let r = 5; r <= 7; r++) assert.ok(s.checkboxRows.has(r));
+});
+
+test('a printed tax keyed in another spelling of the rate is refused, not silently ignored', () => {
+  app.getData();
+  assert.throws(() => receipt([['A', '100', '8', [false, false, false]]], { '08': 9 }), /Có thuế 08%/);
+  assert.throws(() => receipt([['A', '100', '8', [false, false, false]]], { ' 8': 9 }), /Có thuế {2}8%/);
+  // A single purchase over the limit is told about the amount, not about a receipt.
+  assert.throws(
+    () => app.addItem({ ...item(0, 9000000), a: '20000000', tax: '8' }),
+    /Số tiền trước thuế tối đa ¥10,000,000 cho mỗi mức thuế\.$/,
+  );
 });
 
 test('the tax printed on the receipt can replace the computed one when it is close', () => {
@@ -1578,7 +1662,7 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
     [429, /hết lượt đọc ảnh miễn phí/],
     [402, /gói trả phí/],
     [403, /Kiểm tra GEMINI_API_KEY/],
-    [503, /Gemini đang quá tải \(mã 503\), đã thử lại 3 lần/],
+    [503, /Gemini đang quá tải \(mã 503\), đã thử 3 lần/],
     [502, /Gemini đang lỗi \(mã 502\)/],
   ];
   for (const [code, msg] of cases) {
@@ -1602,7 +1686,7 @@ test('when Gemini is overloaded the request is tried again after 1 and 3 seconds
   fetches = [];
   sleeps = [];
   gemini = () => [504, ''];
-  assert.throws(() => app.readReceipt(photo), /quá tải \(mã 504\), đã thử lại 3 lần/);
+  assert.throws(() => app.readReceipt(photo), /quá tải \(mã 504\), đã thử 3 lần/);
   assert.equal(fetches.length, 3);
   // Other errors are not tried again.
   for (const code of [400, 402, 429]) {
