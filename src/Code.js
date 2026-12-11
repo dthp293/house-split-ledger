@@ -73,10 +73,11 @@ function getData() {
 }
 
 // input.tax (tuỳ chọn): thuế % khi số tiền chưa gồm thuế. Thuế được bỏ phần lẻ, như một hoá đơn một món.
+// input.off / input.offYen (tuỳ chọn): giảm giá (値引), xem discount_. Giảm trước, rồi mới tính thuế.
 function addItem(input) {
   return withLock_(() => {
     const st = read_();
-    const it = cleanItem_(input);
+    const it = discount_(cleanItem_(input), input.off, input.offYen, '');
     const tax = taxRate_(input && input.tax);
     const lines = tax ? receiptLines_([{ w: it.w, a: it.a, rate: tax, ex: it.ex }], {}) : [it];
     appendItems_(st, it.date, it.p, lines);
@@ -85,8 +86,8 @@ function addItem(input) {
   });
 }
 
-// Một hoá đơn nhiều món: ngày và người trả chung, mỗi món có số tiền trước thuế, thuế % (0 = đã gồm thuế) và
-// người dùng. Thuế tính một lần cho mỗi mức trên tổng các món của mức đó (bỏ phần lẻ, như hoá đơn ở Nhật), hoặc
+// Một hoá đơn nhiều món: ngày và người trả chung, mỗi món có số tiền trước thuế, giảm giá (tuỳ chọn, xem
+// discount_), thuế % (0 = đã gồm thuế) và người dùng. Thuế tính một lần cho mỗi mức trên tổng các món của mức đó (bỏ phần lẻ, như hoá đơn ở Nhật), hoặc
 // theo số in trên hoá đơn (input.taxes, ví dụ { "8": 115 }), rồi chia cho từng món để tổng khớp đúng hoá đơn.
 function addReceipt(input) {
   return withLock_(() => {
@@ -99,9 +100,11 @@ function addReceipt(input) {
     }
     let head = null;
     const raw = input.lines.map((l, k) => {
-      const it = cleanItem_(
-        { w: l && l.w, a: l && l.a, ex: l && l.ex, p: input.p, date: input.date },
-        'Món ' + (k + 1),
+      const it = discount_(
+        cleanItem_({ w: l && l.w, a: l && l.a, ex: l && l.ex, p: input.p, date: input.date }, 'Món ' + (k + 1)),
+        l.off,
+        l.offYen,
+        'Món ' + (k + 1) + ': ',
       );
       head = head || it;
       return { w: it.w, a: it.a, rate: taxRate_(l && l.tax), ex: it.ex };
@@ -260,10 +263,34 @@ function settle(expectedVersion, shown) {
 
 // Thuế %: bỏ trống hoặc 0 là đã gồm thuế. Chỉ nhận số nguyên 0–100.
 function taxRate_(v) {
+  const n = percent_(v);
+  if (Number.isNaN(n)) throw new Error('Thuế phải là số nguyên từ 0 đến 100 (%).');
+  return n;
+}
+
+// Phần trăm gửi từ trang: bỏ trống là 0; chỉ nhận số nguyên 0–100 (số hoặc chữ số), còn lại là NaN.
+function percent_(v) {
   if (v === undefined || v === null || v === '') return 0;
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*[0-9]{1,3}\s*$/.test(v) ? Number(v) : NaN;
-  if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('Thuế phải là số nguyên từ 0 đến 100 (%).');
-  return n;
+  return Number.isInteger(n) && n >= 0 && n <= 100 ? n : NaN;
+}
+
+// Giảm giá (値引) của một món: off là phần trăm (số nguyên 0–100, bỏ trống = không giảm), offYen là số yên giảm.
+// Không gửi offYen thì lấy giá × off%, bỏ phần lẻ. Hoá đơn làm tròn khác thì trang gửi số yên in trên hoá đơn:
+// nhận mọi số từ 0 tới dưới giá món, vì mỗi cửa hàng tính một kiểu. Trả về món với giá sau giảm và tên có ghi chú.
+function discount_(it, off, offYen, where) {
+  const pct = percent_(off);
+  if (Number.isNaN(pct)) throw new Error(where + 'Giảm giá phải là số nguyên từ 0 đến 100 (%).');
+  let yen = Math.floor((it.a * pct) / 100);
+  if (offYen !== undefined && offYen !== null && offYen !== '') {
+    yen = amount_(typeof offYen === 'number' ? offYen : String(offYen));
+    if (!Number.isInteger(yen) || yen < 0) throw new Error(where + 'Tiền giảm phải là số yên, ví dụ 60.');
+  }
+  if (!yen) return it;
+  if (yen >= it.a) throw new Error(where + 'Tiền giảm phải nhỏ hơn giá món (¥' + it.a.toLocaleString('en-US') + ').');
+  const note =
+    ' (¥' + it.a.toLocaleString('en-US') + ' − ' + (pct ? pct + '%: ' : '') + '¥' + yen.toLocaleString('en-US') + ')';
+  return { ...it, w: it.w + note, a: it.a - yen };
 }
 
 // Tính thuế cho các món của một hoá đơn. lines: [{ w, a (trước thuế), rate, ex }]; taxes: thuế in trên hoá

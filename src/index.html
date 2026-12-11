@@ -214,12 +214,36 @@
       input.tax {
         width: 4.5rem;
       }
+      input.off-yen {
+        width: 6rem;
+      }
       .receipt .r-line {
         display: grid;
-        grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.2fr) 4.5rem minmax(0, 2fr) auto;
+        grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.1fr) 4.5rem minmax(0, 1fr) 4.5rem minmax(0, 2fr) auto;
         gap: 8px;
         align-items: center;
         padding: 4px 0;
+      }
+      /* Nhãn của từng ô số: chỉ hiện trên màn hình hẹp, nơi không có dòng tiêu đề cột. */
+      .receipt .r-f {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .receipt .r-f input {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .receipt .r-cap {
+        display: none;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .receipt .r-head {
+        padding: 0;
+        font-size: 12px;
+        color: var(--muted);
       }
       .receipt .r-tax {
         display: flex;
@@ -494,6 +518,12 @@
         .receipt .r-line .r-w {
           grid-column: 1 / -1;
         }
+        .receipt .r-head {
+          display: none;
+        }
+        .receipt .r-cap {
+          display: block;
+        }
         .dgrid {
           grid-template-columns: minmax(0, 1fr) auto auto;
           grid-template-areas: 'w w s' 'p a n';
@@ -587,6 +617,27 @@
               <div class="add-meta">
                 <label>Ngày <span class="req">*</span> <input type="date" id="f-date" required /></label>
                 <label
+                  >Giảm %
+                  <input
+                    type="text"
+                    id="f-off"
+                    class="tax num"
+                    inputmode="numeric"
+                    maxlength="3"
+                    placeholder="không"
+                    aria-label="Giảm giá (%), bỏ trống nếu không giảm"
+                /></label>
+                <label
+                  >Tiền giảm ¥
+                  <input
+                    type="text"
+                    id="f-offy"
+                    class="off-yen num"
+                    inputmode="numeric"
+                    placeholder="0"
+                    aria-label="Tiền giảm (¥): tự tính từ phần trăm, sửa theo hoá đơn nếu khác"
+                /></label>
+                <label
                   >Thuế %
                   <input
                     type="text"
@@ -606,9 +657,10 @@
             <form id="receipt-form" class="confirm receipt" novalidate hidden aria-label="Nhập cả hoá đơn">
               <div class="lbl">Nhập cả hoá đơn</div>
               <p class="note">
-                Nhập giá trước thuế và thuế % của từng món. Thuế được tính một lần cho mỗi mức trên tổng các món (bỏ
-                phần lẻ) rồi chia cho từng món, nên tổng khớp với hoá đơn. Hoá đơn in số thuế khác thì sửa ở ô thuế bên
-                dưới.
+                Nhập giá trước thuế và thuế % của từng món. Món có 値引 thì nhập phần trăm giảm: tiền giảm được tính sẵn
+                (bỏ phần lẻ), hoá đơn in số khác thì sửa lại cho khớp. Thuế được tính một lần cho mỗi mức trên tổng các
+                món sau giảm (bỏ phần lẻ) rồi chia cho từng món, nên tổng khớp với hoá đơn. Hoá đơn in số thuế khác thì
+                sửa ở ô thuế bên dưới.
               </p>
               <div class="pay-row">
                 <label>Ngày <span class="req">*</span> <input type="date" id="r-date" required /></label>
@@ -616,6 +668,10 @@
                   >Ai trả <span class="req">*</span>
                   <select id="r-p" required></select
                 ></label>
+              </div>
+              <div class="r-line r-head" aria-hidden="true">
+                <span>Món</span><span>Giá trước thuế ¥</span><span>Giảm %</span><span>Tiền giảm ¥</span
+                ><span>Thuế %</span><span>Ai dùng</span><span></span>
               </div>
               <div id="r-lines"></div>
               <div class="actions"><button type="button" id="r-add">+ Thêm món</button></div>
@@ -753,6 +809,29 @@
         if (raw === '') return 0;
         return /^\d{1,3}$/.test(raw) && +raw <= 100 ? +raw : NaN;
       };
+      // Tiền giảm: bỏ trống là 0; chỉ nhận số yên nguyên (cho phép dấu phẩy, khoảng trắng, ¥).
+      const offYenOf = (v) => {
+        const raw = String(v).replace(/[,\s¥]/g, '');
+        if (raw === '') return 0;
+        return /^\d+$/.test(raw) ? +raw : NaN;
+      };
+      // Ô tiền giảm tự điền giá × phần trăm (bỏ phần lẻ), trừ khi người dùng đã tự sửa (data-edited).
+      // Đổi giá hay phần trăm thì tính lại từ đầu, vì số tự sửa không còn đúng với giá mới.
+      function syncOff(price, pctEl, yenEl) {
+        const a = money(price.value),
+          pct = taxOf(pctEl.value);
+        pctEl.classList.toggle('bad', Number.isNaN(pct));
+        if (!yenEl.dataset.edited) yenEl.value = a && pct ? String(Math.floor((a * pct) / 100)) : '';
+        const y = offYenOf(yenEl.value);
+        yenEl.classList.toggle('bad', Number.isNaN(y) || (a > 0 && y >= a));
+      }
+      // Lỗi của giảm giá một món (hoặc ''), cùng cách kiểm tra với server.
+      function offError(a, pct, y) {
+        if (Number.isNaN(pct)) return 'giảm giá phải là số nguyên từ 0 đến 100 (%).';
+        if (Number.isNaN(y)) return 'tiền giảm phải là số yên, ví dụ 60.';
+        if (a && y >= a) return 'tiền giảm phải nhỏ hơn giá món.';
+        return '';
+      }
       const msgOf = (e) => (e && e.message ? e.message.replace(/^Error:\s*/, '') : 'Có lỗi xảy ra. Thử tải lại trang.');
 
       let D = null,
@@ -982,6 +1061,8 @@
         const w = $('f-w').value.trim(),
           a = money($('f-a').value),
           tax = taxOf($('f-tax').value),
+          off = taxOf($('f-off').value),
+          offYen = offYenOf($('f-offy').value),
           ex = [0, 1, 2].map((i) => !$('f-use' + i).checked);
         $('f-msg').textContent = '';
         $('f-ok').textContent = '';
@@ -994,6 +1075,12 @@
         if (!a) {
           $('f-msg').textContent = 'Số tiền phải là số nguyên dương, ví dụ 1200.';
           $('f-a').focus();
+          return;
+        }
+        const offErr = offError(a, off, offYen);
+        if (offErr) {
+          $('f-msg').textContent = offErr[0].toUpperCase() + offErr.slice(1);
+          $(Number.isNaN(off) ? 'f-off' : 'f-offy').focus();
           return;
         }
         if (Number.isNaN(tax)) {
@@ -1012,29 +1099,47 @@
         }
         $('f-submit').disabled = true;
         $('f-submit').textContent = 'Đang lưu…';
-        const ok = await run('addItem', [{ date: $('f-date').value, w, p: +$('f-p').value, a, tax, ex }], $('f-msg'));
+        const ok = await run(
+          'addItem',
+          [{ date: $('f-date').value, w, p: +$('f-p').value, a, off, offYen, tax, ex }],
+          $('f-msg'),
+        );
         $('f-submit').disabled = false;
         $('f-submit').textContent = 'Thêm';
         if (ok) {
           $('add-form').classList.remove('tried');
           $('f-w').value = '';
           $('f-a').value = '';
+          $('f-off').value = '';
+          $('f-offy').value = '';
+          delete $('f-offy').dataset.edited;
           $('f-total').textContent = '';
           [0, 1, 2].forEach((i) => ($('f-use' + i).checked = true));
           $('f-w').focus();
         }
       });
-      // Xem trước số sau thuế (bỏ phần lẻ); server tính lại khi lưu.
+      // Xem trước số sau giảm và sau thuế (bỏ phần lẻ); server tính lại khi lưu.
       function fTotal() {
+        syncOff($('f-a'), $('f-off'), $('f-offy'));
         const a = money($('f-a').value),
-          tax = taxOf($('f-tax').value);
+          tax = taxOf($('f-tax').value),
+          y = offYenOf($('f-offy').value);
         $('f-tax').classList.toggle('bad', Number.isNaN(tax));
-        $('f-total').textContent = a && tax ? '= ' + yen(a + Math.floor((a * tax) / 100)) + ' sau thuế' : '';
+        const net = a && y < a ? a - y : NaN;
+        $('f-total').textContent =
+          net && (y || tax)
+            ? '= ' + yen(net + Math.floor((net * (tax || 0)) / 100)) + (tax ? ' sau thuế' : ' sau giảm')
+            : '';
       }
-      ['f-w', 'f-a', 'f-tax'].forEach((id) =>
+      ['f-w', 'f-a', 'f-off', 'f-offy', 'f-tax'].forEach((id) =>
         $(id).addEventListener('input', () => {
           $('f-msg').textContent = '';
           $('f-ok').textContent = '';
+          if (id === 'f-offy') {
+            // Xoá trắng ô thì quay về số tự tính.
+            if ($('f-offy').value.trim()) $('f-offy').dataset.edited = '1';
+            else delete $('f-offy').dataset.edited;
+          } else if (id === 'f-a' || id === 'f-off') delete $('f-offy').dataset.edited;
           fTotal();
         }),
       );
@@ -1048,10 +1153,12 @@
         row.className = 'r-line';
         row.innerHTML =
           '<input type="text" class="r-w" maxlength="100" required placeholder="Món *" aria-label="Món (bắt buộc)">' +
-          '<input type="text" class="r-a num" inputmode="numeric" required placeholder="Giá trước thuế ¥ *" aria-label="Giá trước thuế (¥, bắt buộc)">' +
-          '<input type="text" class="r-t tax num" inputmode="numeric" maxlength="3" placeholder="Thuế %" aria-label="Thuế (%)" value="' +
+          '<label class="r-f"><span class="r-cap">Giá trước thuế ¥ *</span><input type="text" class="r-a num" inputmode="numeric" required placeholder="Giá trước thuế ¥ *" aria-label="Giá trước thuế (¥, bắt buộc)"></label>' +
+          '<label class="r-f"><span class="r-cap">Giảm %</span><input type="text" class="r-o tax num" inputmode="numeric" maxlength="3" placeholder="Giảm %" aria-label="Giảm giá (%)"></label>' +
+          '<label class="r-f"><span class="r-cap">Tiền giảm ¥</span><input type="text" class="r-oy num" inputmode="numeric" placeholder="Tiền giảm ¥" aria-label="Tiền giảm (¥): tự tính từ phần trăm, sửa theo hoá đơn nếu khác"></label>' +
+          '<label class="r-f"><span class="r-cap">Thuế %</span><input type="text" class="r-t tax num" inputmode="numeric" maxlength="3" placeholder="Thuế %" aria-label="Thuế (%)" value="' +
           esc(prev ? prev.value : '8') +
-          '">' +
+          '"></label>' +
           '<span class="r-use chips">' +
           [0, 1, 2]
             .map(
@@ -1071,15 +1178,19 @@
           row,
           w: row.querySelector('.r-w').value.trim(),
           a: money(row.querySelector('.r-a').value),
+          off: taxOf(row.querySelector('.r-o').value),
+          offYen: offYenOf(row.querySelector('.r-oy').value),
           rate: taxOf(row.querySelector('.r-t').value),
           ex: [...row.querySelectorAll('.r-u')].map((c) => !c.checked),
         }));
       }
-      // Tổng trước thuế theo từng mức thuế, chỉ tính các món đã nhập đúng.
+      // Giá sau giảm của một món, hoặc 0 khi giá hay tiền giảm chưa đúng.
+      const net = (l) => (l.a && !offError(l.a, l.off, l.offYen) ? l.a - l.offYen : 0);
+      // Tổng trước thuế (sau giảm) theo từng mức thuế, chỉ tính các món đã nhập đúng.
       function rSums() {
         const sums = new Map();
         rLines().forEach((l) => {
-          if (l.a && l.rate) sums.set(l.rate, (sums.get(l.rate) || 0) + l.a);
+          if (net(l) && l.rate) sums.set(l.rate, (sums.get(l.rate) || 0) + net(l));
         });
         return new Map([...sums].sort((x, y) => x[0] - y[0]));
       }
@@ -1116,7 +1227,7 @@
         let pre = 0,
           tax = 0;
         rLines().forEach((l) => {
-          if (l.a) pre += l.a;
+          pre += net(l);
         });
         document.querySelectorAll('#r-taxes .r-tx').forEach((el) => {
           const v = String(el.value).replace(/[,\s¥]/g, '');
@@ -1156,7 +1267,18 @@
       });
       $('r-lines').addEventListener('input', (e) => {
         $('r-msg').textContent = '';
-        if (e.target.classList.contains('r-t')) e.target.classList.toggle('bad', Number.isNaN(taxOf(e.target.value)));
+        const t = e.target,
+          row = t.closest('.r-line');
+        if (t.classList.contains('r-t')) t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+        if (row) {
+          const oy = row.querySelector('.r-oy');
+          if (t === oy) {
+            // Xoá trắng ô thì quay về số tự tính.
+            if (oy.value.trim()) oy.dataset.edited = '1';
+            else delete oy.dataset.edited;
+          } else if (t.classList.contains('r-a') || t.classList.contains('r-o')) delete oy.dataset.edited;
+          syncOff(row.querySelector('.r-a'), row.querySelector('.r-o'), oy);
+        }
         rUpdate();
       });
       $('r-taxes').addEventListener('input', (e) => {
@@ -1180,6 +1302,8 @@
             (l, k) =>
               (!l.w && bad(k, l.row.querySelector('.r-w'), 'nhập tên món.')) ||
               (!l.a && bad(k, l.row.querySelector('.r-a'), 'giá trước thuế phải là số nguyên dương.')) ||
+              (offError(l.a, l.off, l.offYen) &&
+                bad(k, l.row.querySelector(Number.isNaN(l.off) ? '.r-o' : '.r-oy'), offError(l.a, l.off, l.offYen))) ||
               (Number.isNaN(l.rate) && bad(k, l.row.querySelector('.r-t'), 'thuế phải là số nguyên từ 0 đến 100.')) ||
               (l.ex.every(Boolean) && bad(k, null, 'đánh dấu ít nhất 1 người dùng.')),
           )
@@ -1208,7 +1332,7 @@
             {
               date: $('r-date').value,
               p: +$('r-p').value,
-              lines: lines.map((l) => ({ w: l.w, a: l.a, tax: l.rate, ex: l.ex })),
+              lines: lines.map((l) => ({ w: l.w, a: l.a, off: l.off, offYen: l.offYen, tax: l.rate, ex: l.ex })),
               taxes,
             },
           ],
