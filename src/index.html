@@ -1303,23 +1303,51 @@
         );
         $('r-warn').hidden = !list.length;
       }
-      // Thu nhỏ ảnh (cạnh dài tối đa 2000 px, JPEG) trước khi gửi, để nhanh và nằm trong giới hạn của server.
-      async function shrinkPhoto(file) {
-        const url = URL.createObjectURL(file);
-        try {
-          const img = new Image();
-          img.src = url;
-          await img.decode();
-          const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-          const c = document.createElement('canvas');
-          c.width = Math.round(img.naturalWidth * k);
-          c.height = Math.round(img.naturalHeight * k);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          const d = c.toDataURL('image/jpeg', 0.85);
-          return { type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) };
-        } finally {
-          URL.revokeObjectURL(url);
+      // Đọc file thành data URL. Không dùng URL "blob:", vì trang Apps Script chạy trong iframe có thể chặn nó.
+      const fileUrl = (file) =>
+        new Promise((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(file);
+        });
+      // Mở ảnh để vẽ lên canvas: thử createImageBitmap trước, không được thì qua <img> với data URL.
+      async function openPhoto(file) {
+        if (window.createImageBitmap) {
+          try {
+            const b = await createImageBitmap(file);
+            return { src: b, w: b.width, h: b.height };
+          } catch {
+            // thử cách dưới
+          }
         }
+        const img = new Image();
+        img.src = await fileUrl(file);
+        await img.decode();
+        return { src: img, w: img.naturalWidth, h: img.naturalHeight };
+      }
+      // Thu nhỏ ảnh (cạnh dài tối đa 2000 px, JPEG) trước khi gửi, để nhanh và nằm trong giới hạn của server.
+      // Ảnh luôn được vẽ lại, nên thông tin kèm theo (vị trí GPS, loại máy, giờ chụp) không bị gửi đi. Không gửi
+      // nguyên file, kể cả khi trình duyệt không vẽ được ảnh.
+      async function shrinkPhoto(file) {
+        const p = await openPhoto(file).catch(() => null);
+        if (p && p.w && p.h) {
+          const k = Math.min(1, 2000 / Math.max(p.w, p.h));
+          const c = document.createElement('canvas');
+          c.width = Math.round(p.w * k);
+          c.height = Math.round(p.h * k);
+          c.getContext('2d').drawImage(p.src, 0, 0, c.width, c.height);
+          const d = c.toDataURL('image/jpeg', 0.85);
+          if (d.startsWith('data:image/jpeg;base64,')) return { type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) };
+        }
+        const kind = /heic|heif/i.test(file.type + ' ' + file.name)
+          ? 'ảnh HEIC của iPhone'
+          : file.type || 'không rõ loại';
+        throw new Error(
+          'Trình duyệt không mở được ảnh này (' +
+            kind +
+            '). Chọn ảnh JPEG hoặc PNG, ví dụ chụp màn hình ảnh hoá đơn hoặc chọn ảnh ngay trên điện thoại.',
+        );
       }
       // Điền các món đọc được vào form, thay cho các dòng đang có. Người dùng vẫn phải kiểm tra rồi bấm lưu.
       function rFill(r) {
@@ -1356,12 +1384,7 @@
         $('r-photo-msg').textContent = 'Đang đọc ảnh, mất vài giây…';
         $('r-msg').textContent = '';
         try {
-          let img;
-          try {
-            img = await shrinkPhoto(file);
-          } catch {
-            throw new Error('Không mở được ảnh này. Chọn ảnh JPEG hoặc PNG.');
-          }
+          const img = await shrinkPhoto(file);
           const r = await call('readReceipt', img);
           rFill(r);
           $('r-photo-msg').textContent =
