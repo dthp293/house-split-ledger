@@ -179,6 +179,9 @@ let fetches;
 let gemini;
 let sleeps;
 let logs;
+// The script cache (photo read counts) and the temporary key of the person using the app.
+let cache;
+let userKey;
 
 beforeEach(() => beforeEachReset());
 
@@ -211,6 +214,10 @@ function beforeEachReset() {
     HtmlService: {},
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }) },
     console: { log: (m) => logs.push(m) },
+    CacheService: {
+      getScriptCache: () => ({ get: (k) => (cache.has(k) ? cache.get(k) : null), put: (k, v) => cache.set(k, v) }),
+    },
+    Session: { getTemporaryActiveUserKey: () => userKey },
     UrlFetchApp: {
       fetch: (url, opt) => {
         fetches.push({ url, opt });
@@ -223,6 +230,8 @@ function beforeEachReset() {
   fetches = [];
   sleeps = [];
   logs = [];
+  cache = new Map();
+  userKey = 'user-a';
   gemini = () => [500, ''];
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
@@ -1382,12 +1391,53 @@ test('what Gemini reads is checked: bad lines are left out with a warning, and a
     'Bỏ qua dòng 1 vì không đọc được tên hoặc giá.',
     'Bỏ qua dòng 2 vì không đọc được tên hoặc giá.',
     'Món "' + 'B'.repeat(100) + '": tiền giảm không nhỏ hơn giá, đã bỏ.',
-    'Món "C": không rõ mức thuế, hãy điền ô Thuế %.',
     'Bỏ qua dòng 6 vì không đọc được tên hoặc giá.',
+    '1 món không rõ mức thuế (hiện "?"): điền ô Thuế % từng món, hoặc chọn ở "Thuế cả hoá đơn".',
   ]);
   // Prices that already include tax get an empty tax rate, as when typed by hand.
   gemini = geminiSays({ pricesIncludeTax: true, lines: [{ name: 'E', price: 108, taxRate: 8 }] });
   assert.equal(app.readReceipt(photo).lines[0].tax, '0');
+});
+
+test('whether prices include tax is taken from the printed total, and every line keeps its own rate', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  const lines = [
+    { name: '牛乳', price: 200, discountPercent: 10, taxRate: 8 }, // 180 after the discount
+    { name: '洗剤', price: 300, taxRate: 10 },
+  ];
+  // 合計 = 180 + 300: prices already include tax, even though Gemini said they don't.
+  gemini = geminiSays({ pricesIncludeTax: false, total: 480, lines });
+  let r = app.readReceipt(photo);
+  assert.deepEqual(
+    r.lines.map((l) => l.tax),
+    ['0', '0'],
+  );
+  assert.match(r.warnings.join('\n'), /đã gồm thuế \(内税\)/);
+  // 合計 = 180 + 300 plus 8% and 10% tax: tax is added at the end, each line keeps its rate, even though Gemini
+  // said prices include tax.
+  cache.clear();
+  gemini = geminiSays({ pricesIncludeTax: true, total: 524, lines });
+  r = app.readReceipt(photo);
+  assert.deepEqual(
+    r.lines.map((l) => l.tax),
+    ['8', '10'],
+  );
+  assert.doesNotMatch(r.warnings.join('\n'), /内税/);
+  // Without a printed total Gemini's answer is used.
+  cache.clear();
+  gemini = geminiSays({ pricesIncludeTax: true, lines });
+  assert.deepEqual(
+    app.readReceipt(photo).lines.map((l) => l.tax),
+    ['0', '0'],
+  );
+  // Rounding by a yen or so still counts as tax included.
+  cache.clear();
+  gemini = geminiSays({ total: 481, lines });
+  assert.deepEqual(
+    app.readReceipt(photo).lines.map((l) => l.tax),
+    ['0', '0'],
+  );
 });
 
 test('a long receipt fills only the first 30 lines and says so', () => {
@@ -1420,6 +1470,7 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
     [502, /Gemini đang lỗi \(mã 502\)/],
   ];
   for (const [code, msg] of cases) {
+    cache.clear(); // stay under the per-person photo limit
     gemini = () => [code, '{"error":{"message":"secret detail"}}'];
     assert.throws(() => app.readReceipt(photo), msg, String(code));
   }
@@ -1487,6 +1538,7 @@ test('an answer that is not the receipt JSON is asked again once, logged, and ex
     [geminiSays({ lines: 'x' }), /không đúng dạng/, 2],
   ];
   for (const [answer, msg, tries] of cases) {
+    cache.clear(); // stay under the per-person photo limit
     fetches = [];
     logs = [];
     gemini = answer;
@@ -1496,6 +1548,26 @@ test('an answer that is not the receipt JSON is asked again once, logged, and ex
   }
   // The log never holds the key, the photo or what was read.
   assert.ok(logs.every((l) => !/k"|aGVsbG8|lines/.test(l)));
+});
+
+test('each person can read only a few photos in a row, so nobody can use up the free quota', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  gemini = geminiSays({ lines: [{ name: 'A', price: 100, taxRate: 8 }] });
+  for (let k = 0; k < 6; k++) app.readReceipt(photo);
+  assert.throws(() => app.readReceipt(photo), /Bạn đã đọc 6 ảnh trong 10 phút qua/);
+  assert.equal(fetches.length, 6); // the refused read never reaches Gemini
+  // Someone else still can.
+  userKey = 'user-b';
+  app.readReceipt(photo);
+  assert.equal(fetches.length, 7);
+  // A bad photo is refused before it counts.
+  assert.throws(() => app.readReceipt({ type: 'image/gif', data: 'aGVsbG8=' }), /Ảnh không hợp lệ/);
+  const counts = [...cache.entries()].filter(([k]) => k.startsWith('photo:user-b:600:'));
+  assert.deepEqual(
+    counts.map(([, v]) => v),
+    ['1'],
+  );
 });
 
 test('reading a photo first reads the sheet, so people the sheet is not shared with cannot use the key', () => {

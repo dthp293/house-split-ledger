@@ -250,6 +250,10 @@ test('a receipt photo is shrunk, read without touching the data, and only fills 
   assert.doesNotMatch(warn, /innerHTML/);
   // A discount amount read from the receipt is kept, not recomputed from the percentage.
   assert.match(fill, /oy\.dataset\.edited = '1';/);
+  // One tax rate can be set for every line at once; each line can still be changed.
+  assert.match(html, /data-taxall="8">8%<\/button/);
+  assert.match(html, /data-taxall="">Đã gồm thuế<\/button/);
+  assert.match(script, /querySelectorAll\('#r-lines \.r-t'\)\.forEach\(\(t\) => \{\s*t\.value = b\.dataset\.taxall;/);
   // The total is compared with the printed 合計.
   assert.match(script, /'Khớp với 合計 in trên hoá đơn \('/);
 });
