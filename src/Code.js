@@ -52,6 +52,32 @@ const MAX_ITEMS_TEXT = 40000;
 // Hoá đơn: tối đa bao nhiêu món, và tổng trước thuế tối đa (giữ tích số tiền × thuế trong phạm vi số nguyên chính xác).
 const MAX_RECEIPT_LINES = 30;
 const MAX_RECEIPT_TOTAL = 1e7;
+// Đọc ảnh hoá đơn bằng Gemini API (gói miễn phí). Khoá đặt ở Script Properties (GEMINI_API_KEY), không bao giờ
+// nằm trong code hay gửi về trang. Model đổi được bằng GEMINI_MODEL, khi Google ngừng model mặc định.
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// Ảnh gửi từ trang (base64): trang đã thu nhỏ còn vài trăm KB; giới hạn này chặn ảnh gốc gửi nhầm.
+const MAX_PHOTO_BASE64 = 4 * 1024 * 1024;
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const RECEIPT_PROMPT = [
+  'This is a photo of a Japanese shop receipt. Read it and answer with JSON only, in this shape:',
+  '{"date": "YYYY-MM-DD or empty", "pricesIncludeTax": true or false, "total": number or null,',
+  ' "lines": [{"name": string, "price": number, "discountPercent": number or null,',
+  ' "discountYen": number or null, "taxRate": 8 or 10}], "notes": [string]}',
+  'Rules:',
+  '- One entry in "lines" per purchased item, in receipt order. "name" is the item name as printed.',
+  '- "price" is the whole-yen amount printed for that item line (already multiplied by the quantity),',
+  '  before any discount.',
+  '- A discount line (値引, 割引, 引) right under an item belongs to that item: "discountYen" is the yen',
+  '  amount taken off (a positive number) and "discountPercent" the percentage if printed. Never list it',
+  '  as its own item.',
+  '- "taxRate" is 8 for items marked as reduced rate (※, 軽, ＊ or similar), otherwise 10.',
+  '- "pricesIncludeTax" is true when item prices already include tax (内税, 税込), false when tax is',
+  '  added at the end (外税).',
+  '- "total" is the amount printed as 合計 (what was paid), not 小計, お預り or お釣り.',
+  '- Put anything you could not place in "notes" in short Japanese, for example a discount on the whole',
+  '  receipt, a coupon, points used, or a line you could not read. Leave "notes" empty otherwise.',
+  '- Do not guess numbers you cannot read: leave that item out and add a note instead.',
+].join('\n');
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -113,6 +139,127 @@ function addReceipt(input) {
     setVersion_(st.version + 1);
     return pack_(read_());
   });
+}
+
+// Đọc ảnh hoá đơn, trả về các món để điền vào form "Nhập cả hoá đơn". Không ghi gì vào sheet: người dùng kiểm
+// tra, sửa rồi mới bấm lưu (addReceipt kiểm tra lại mọi thứ như khi gõ tay).
+// image: { data: base64 không có tiền tố "data:", type: 'image/jpeg' | 'image/png' | 'image/webp' }.
+function readReceipt(image) {
+  // Web app mở cho mọi người có URL: đọc sheet trước, để chỉ người được chia sẻ sheet mới dùng được khoá Gemini.
+  names_();
+  if (
+    !image ||
+    typeof image !== 'object' ||
+    PHOTO_TYPES.indexOf(image.type) < 0 ||
+    typeof image.data !== 'string' ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)
+  ) {
+    throw new Error('Ảnh không hợp lệ. Chọn ảnh JPEG, PNG hoặc WebP.');
+  }
+  if (image.data.length > MAX_PHOTO_BASE64) throw new Error('Ảnh quá lớn. Chọn ảnh khác hoặc chụp lại.');
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY');
+  if (!key) {
+    throw new Error(
+      'Chưa cài khoá Gemini. Chủ sheet thêm GEMINI_API_KEY vào Script Properties (xem README, mục đọc ảnh hoá đơn).',
+    );
+  }
+  const model = props.getProperty('GEMINI_MODEL') || GEMINI_MODEL;
+  if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(model)) throw new Error('GEMINI_MODEL trong Script Properties không hợp lệ.');
+  const res = UrlFetchApp.fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+    {
+      method: 'post',
+      contentType: 'application/json',
+      // Khoá đi trong header, không đặt trong URL (URL có thể bị ghi vào log).
+      headers: { 'x-goog-api-key': key },
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        contents: [{ parts: [{ text: RECEIPT_PROMPT }, { inline_data: { mime_type: image.type, data: image.data } }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    },
+  );
+  const code = res.getResponseCode();
+  if (code === 429) {
+    throw new Error(
+      'Đã hết lượt đọc ảnh miễn phí của Gemini (giới hạn mỗi phút hoặc mỗi ngày). Thử lại sau hoặc nhập tay.',
+    );
+  }
+  if (code === 402) {
+    // Chỉ project đã gắn thanh toán (trả trước) mới gặp lỗi này: gói miễn phí không có số dư.
+    throw new Error(
+      'Gemini báo hết tiền trả trước (mã 402): project của khoá này đang ở gói trả phí. Hãy dùng khoá của một project chưa gắn thanh toán.',
+    );
+  }
+  if (code === 400 || code === 401 || code === 403 || code === 404) {
+    throw new Error(
+      'Gemini từ chối yêu cầu (mã ' + code + '). Kiểm tra GEMINI_API_KEY và GEMINI_MODEL trong Script Properties.',
+    );
+  }
+  if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
+  return receiptFromGemini_(safeJson_(res.getContentText()));
+}
+
+// Đổi câu trả lời của Gemini thành các món cho form. Không tin gì trong đó: số phải là số nguyên trong giới hạn,
+// chữ bị cắt ngắn, món không dùng được thì bỏ và ghi lại trong cảnh báo.
+function receiptFromGemini_(body) {
+  const cand = body && Array.isArray(body.candidates) ? body.candidates[0] : null;
+  const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  const text = parts
+    .map((x) => (x && typeof x.text === 'string' ? x.text : ''))
+    .join('')
+    .trim()
+    .replace(/^```(?:json)?\s*|\s*```$/g, '');
+  const r = safeJson_(text);
+  if (!r || typeof r !== 'object' || !Array.isArray(r.lines)) {
+    throw new Error('Gemini không đọc được hoá đơn trong ảnh này. Thử chụp rõ hơn, thẳng hơn, hoặc nhập tay.');
+  }
+  const whole = (v, max) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
+  const warnings = [];
+  const lines = [];
+  r.lines.forEach((l, k) => {
+    const name = l && typeof l.name === 'string' ? l.name.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+    const price = l ? whole(l.price, MAX_RECEIPT_TOTAL) : null;
+    if (!name || !price) {
+      warnings.push('Bỏ qua dòng ' + (k + 1) + ' vì không đọc được tên hoặc giá.');
+      return;
+    }
+    if (lines.length >= MAX_RECEIPT_LINES) {
+      if (lines.length === MAX_RECEIPT_LINES)
+        warnings.push('Hoá đơn dài hơn ' + MAX_RECEIPT_LINES + ' món: chỉ điền ' + MAX_RECEIPT_LINES + ' món đầu.');
+      lines.push(null);
+      return;
+    }
+    const pct = whole(l.discountPercent, 100);
+    let yen = whole(l.discountYen, price - 1);
+    if (whole(l.discountYen, MAX_RECEIPT_TOTAL) !== null && yen === null) {
+      warnings.push('Món "' + name + '": tiền giảm không nhỏ hơn giá, đã bỏ.');
+    }
+    const rate = r.pricesIncludeTax === true ? 0 : l.taxRate === 8 || l.taxRate === 10 ? l.taxRate : null;
+    // Ô thuế bỏ trống nghĩa là "đã gồm thuế", nên không rõ mức thuế thì điền "?": trang báo sai và không cho
+    // lưu tới khi người dùng điền đúng mức thuế.
+    if (rate === null) warnings.push('Món "' + name + '": không rõ mức thuế, hãy điền ô Thuế %.');
+    lines.push({
+      w: name,
+      a: String(price),
+      off: pct ? String(pct) : '',
+      offYen: yen ? String(yen) : '',
+      tax: rate === null ? '?' : String(rate),
+    });
+  });
+  const notes = Array.isArray(r.notes)
+    ? r.notes
+        .filter((n) => typeof n === 'string' && n.trim())
+        .slice(0, 10)
+        .map((n) => n.trim().slice(0, 200))
+    : [];
+  return {
+    date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
+    total: whole(r.total, 2 * MAX_RECEIPT_TOTAL),
+    lines: lines.filter(Boolean),
+    warnings: warnings.concat(notes),
+  };
 }
 
 function deleteItem(id) {
