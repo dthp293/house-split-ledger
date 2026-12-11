@@ -1237,12 +1237,16 @@
       // Vẽ lại ô thuế của từng mức (chỉ khi các món đổi, để không mất chỗ đang gõ trong ô thuế).
       function rUpdate() {
         const sums = rSums();
-        // Tiền thuế sửa tay giữ nguyên khi đang gõ dở (ví dụ xoá giá để gõ lại); chỉ bỏ khi xoá món.
+        // Tiền thuế sửa tay chỉ dùng lại khi tổng của mức thuế đó vẫn như lúc sửa: xoá giá để gõ lại cùng số thì giữ,
+        // tổng đã khác (đổi giá, đổi thuế, thêm hay bớt món) thì bỏ và tính lại.
+        Object.keys(rTaxEdited).forEach((k) => {
+          if (sums.has(+k) && sums.get(+k) !== rTaxEdited[k].sum) delete rTaxEdited[k];
+        });
         $('r-add').disabled = $('r-lines').children.length >= R_MAX_LINES;
         $('r-taxes').innerHTML = [...sums]
           .map(([rate, sum]) => {
             const auto = Math.floor((sum * rate) / 100);
-            const v = rTaxEdited[rate] ?? String(auto);
+            const v = rTaxEdited[rate] ? rTaxEdited[rate].v : String(auto);
             return (
               '<label class="r-tax">Thuế ' +
               rate +
@@ -1487,7 +1491,8 @@
       $('r-taxes').addEventListener('input', (e) => {
         if (!e.target.dataset.rate) return;
         $('r-msg').textContent = '';
-        rTaxEdited[e.target.dataset.rate] = e.target.value;
+        const rate = e.target.dataset.rate;
+        rTaxEdited[rate] = { v: e.target.value, sum: rSums().get(+rate) };
         rTotal();
       });
       $('receipt-form').addEventListener('submit', async (e) => {
