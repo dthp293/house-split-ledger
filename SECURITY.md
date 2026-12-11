@@ -9,7 +9,8 @@ Don't open a public issue for a security problem.
 
 - **Data stays in your own Google Sheet.** This repository and the deployed web app contain no spending data, spreadsheet IDs, URLs or credentials.
 - **Access follows the sheet's sharing.** The web app runs as the person using it (`executeAs: USER_ACCESSING`), so only people the spreadsheet is shared with can use it: editors can read and change the data, and viewers can read it but every change fails. Anyone else who opens the URL gets an error. This depends on the deployment's **Execute as** setting being "User accessing the web app": with "Me", anyone with the URL and a Google account acts with the owner's permissions. The README describes how to check it.
-- **Narrow permission.** `@OnlyCurrentDoc` limits the script to the spreadsheet it is attached to.
+- **Narrow permission.** `@OnlyCurrentDoc` limits the script to the spreadsheet it is attached to. Reading receipt photos adds permission to connect to an external service, used only to call the Gemini API.
+- **Receipt photos (optional).** A photo is sent to Google's Gemini API only when someone presses **Đọc ảnh hoá đơn…**, and the app doesn't store it. On the free tier Google may use it to improve its products. The API key is kept in Script Properties, never in the code, the repository or the page, and is sent in a request header rather than the URL. Before using it the app reads the sheet, so someone with the URL who can't open the sheet can't use the key. What Gemini returns is treated as untrusted: numbers are checked, text is shortened and shown only as plain text, and nothing is saved until a person checks the form and presses save, which runs the same server checks as typing by hand.
 - **Server-side checks.** Every write is validated on the server: amounts must be positive whole yen, tax rates whole percentages from 0 to 100, a receipt's printed tax must be close to the computed one, names and item text have length limits, the rounding step must be 1, 10 or 100, and a recorded transfer must be between two different people. A transfer row whose ID doesn't match its cells, or a duplicated ID, is treated as an error and blocks settling.
 - **Sheets protected against accidental edits.** Each sheet of the app gets a warning-only protection, so a hand edit asks for confirmation first. A full lock isn't possible, because the app runs as the person using it and needs their edit access.
 - **No formula injection.** All text is written to the sheet as plain text, so input such as `=IMPORTXML(...)` is never run as a formula.
@@ -25,7 +26,7 @@ Don't open a public issue for a security problem.
 
 ## Supply chain
 
-- The deployed app has no third-party code. The page loads only a stylesheet and font from Google Fonts. npm packages are used only for linting and tests in CI.
+- The deployed app has no third-party code. The page loads only a stylesheet and font from Google Fonts. The server calls the Gemini API only to read a receipt photo, and only once a key is set up. npm packages are used only for linting and tests in CI.
 - Dev dependencies are pinned to exact versions, GitHub Actions are pinned to commit SHAs, and Dependabot proposes updates monthly.
 - CodeQL scans the code on every pull request, every push to `main` and once a week.
 - **Deployment is manual on purpose.** The code is pasted into the Apps Script editor by hand after reviewing the diff. No Google token or clasp credential is stored in GitHub, and no workflow connects to Google. Don't add automated deployment: a leaked token could change the script and read or delete everyone's data.

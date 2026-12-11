@@ -55,7 +55,7 @@ If a person with access gets an error, the browser is usually signed in to a dif
 ### "Google hasn't verified this app"
 
 Google shows this warning for scripts you write yourself. Choose **Advanced → Go to … (unsafe)** to continue.
-The script asks for access only to the spreadsheet it is attached to (`@OnlyCurrentDoc` in `Code.js`).
+The script asks for access only to the spreadsheet it is attached to (`@OnlyCurrentDoc` in `Code.js`), plus, once a Gemini key is set up, permission to connect to an external service for reading receipt photos.
 
 ### Updating the code
 
@@ -65,6 +65,17 @@ Deploy the new version **before** anyone opens the app or runs a function in the
 
 Code from before the **Đã chuyển** button reads recorded transfers as purchases. The balances stay right, but spending totals look too high and it allows settling with transfers left, so don't roll back while transfers are recorded.
 
+### Reading receipt photos (optional)
+
+**Đọc ảnh hoá đơn…** (read a receipt photo) in the receipt form fills in the items from a photo using Google's Gemini API on its free tier. Without a key the rest of the app works as before and the button only shows an error.
+
+1. Signed in with a **personal** Google account (not a work one), open [Google AI Studio](https://aistudio.google.com), create an API key and choose **create a new project** for it. Don't set up billing.
+2. **Check that it is free:** open [AI Studio → Projects](https://aistudio.google.com/projects). The project's **Billing Tier** should say **Free**, with a **Set up billing** button still showing. Without a linked billing account Google cannot charge anything: a request over the free limits gets an error and the app says the free reads are used up for now. Paid use needs a linked billing account and prepaid credit, so never set up billing on this project. If billing is ever linked, the app shows an error saying the key's project is on a paid tier.
+3. In the Apps Script editor, open **Project Settings** (gear icon) → **Script Properties** → **Add script property**: name `GEMINI_API_KEY`, value the key. Never put the key in the code, the repository or a chat.
+4. Deploy a new version (see _Updating the code_). The first time each person reads a photo, Google asks them to allow the script to **connect to an external service**.
+
+The app sends the photo to Gemini only when someone presses the button, shrunk to at most 2000 pixels, and does not store it. On the free tier, Google may use what is sent to improve its products, so don't photograph anything you wouldn't send to Google, such as a card number printed on the slip. The key stays on the server: the page never receives it, and the app checks that the person can read the sheet before using it. Anyone who can edit the script can read it, so don't share the script with others. The model is `gemini-3.5-flash-lite`; if Google retires it, add a `GEMINI_MODEL` script property with the new model name.
+
 ## Using the app
 
 Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit. The app puts a warning-only protection on each of its sheets, so editing one by hand first asks for confirmation. It can't lock them completely: the app runs as whoever uses it, so everyone who uses it needs edit access. A sheet that already has a protection keeps it.
@@ -73,6 +84,7 @@ Fields marked **\*** are required; the page says what is missing and outlines th
 
 1. **Add a purchase** under **Khoản mua chưa chốt** (unsettled purchases): pick the date, type what was bought or where, choose who paid, enter the amount in whole yen and untick anyone who doesn't use it. If the price doesn't include tax, enter the rate in **Thuế %** (tax %, a whole number such as 8 or 10); the page shows the amount with tax, rounded down, and the item name gets a note such as `(¥1,234 + 8%: ¥98)`. For a discount (値引), enter the percentage in **Giảm %**: **Tiền giảm ¥** (discount in yen) fills in the price × percentage, rounded down. If the receipt prints a different amount, type that amount instead (it only has to be less than the price); clear the field to go back to the computed one. The discount comes off before tax, and the name gets a note such as `(¥299 − 20%: ¥59)`. Press **Thêm** (Add).
    - **Nhập cả hoá đơn…** (enter a whole receipt) adds several items from one receipt at once, with one date and payer. Enter each item's price before tax, its discount if any (percentage, and the yen amount if the receipt prints another), its tax rate (empty means tax included) and who uses it. Discounts come off each item first; tax is then worked out on the prices after discount, as Japanese shops do. Like Japanese receipts, tax is worked out once per rate on the total of that rate and rounded down, then split across the items in proportion to their prices, so the items always add up to the receipt. If the receipt prints a different tax (a shop that rounds up, for example), change the tax for that rate; it must be close to the computed one. Each item is saved as its own row with the tax included.
+   - **Đọc ảnh hoá đơn…** (read a receipt photo, see _Reading receipt photos_) fills the form from a photo: names, prices, discounts, tax rates and the date. Nothing is saved yet. Check every line against the receipt, untick who doesn't use each item and press **Lưu hoá đơn** (save receipt). The page compares the total with the 合計 printed on the receipt and warns if they differ. Anything it couldn't place, such as a coupon or a discount on the whole receipt, is listed in red; a tax rate it couldn't read shows **?** and must be filled in before saving.
 2. **Delete a wrong purchase** with **✕** on its row, then **Xoá** (Delete) to confirm. Once a period is settled, its purchases can no longer be deleted.
 3. **Check the result** under **Kết quả** (Result): each person's balance, and the transfers needed to even up. **Chi tiết từng người** (details per person) has one list per person that opens on a click: every purchase of the period with that person's share, and the ones they don't use struck through.
 4. **Record each transfer** after sending the money: press **Đã chuyển** (paid) next to it, change the amount if a different amount was sent, and press **Ghi đã chuyển** (record). A transfer that isn't in the list, such as one sent to the wrong person, goes through **Ghi một lần chuyển khác…** (record another transfer). Recorded transfers are listed under **Đã chuyển kỳ này** (paid this period); **Hoàn tác** (undo) removes a wrong one.
