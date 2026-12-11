@@ -4,3 +4,5 @@ node_modules/
 .clasprc.json
 .env
 .DS_Store
+# Claude Code's local settings and worktrees.
+.claude/
