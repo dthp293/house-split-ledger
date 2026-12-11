@@ -74,9 +74,9 @@ const GEMINI_UNUSABLE = {
 };
 const RECEIPT_PROMPT = [
   'This is a photo of a Japanese shop receipt. Read it and answer with JSON only, in this shape:',
-  '{"date": "YYYY-MM-DD or empty", "pricesIncludeTax": true or false, "total": number or null,',
+  '{"date": "YYYY-MM-DD or empty", "total": number or null,',
   ' "lines": [{"name": string, "price": number, "discountPercent": number or null,',
-  ' "discountYen": number or null, "taxRate": 8 or 10}], "notes": [string]}',
+  ' "discountYen": number or null}], "notes": [string]}',
   'Rules:',
   '- One entry in "lines" per purchased item, in receipt order. "name" is the item name as printed.',
   '- "price" is the whole-yen amount printed for that item line (already multiplied by the quantity),',
@@ -84,12 +84,6 @@ const RECEIPT_PROMPT = [
   '- A discount line (値引, 割引, 引) right under an item belongs to that item: "discountYen" is the yen',
   '  amount taken off (a positive number) and "discountPercent" the percentage if printed. Never list it',
   '  as its own item.',
-  '- "taxRate" is the tax rate of that item, always given, even when prices already include tax: 8 for',
-  '  items marked as reduced rate (※, 軽, ＊, 8% or similar, usually food and drinks), otherwise 10. Use the tax',
-  '  summary lines (8%対象, 10%対象) to check.',
-  '- "pricesIncludeTax" is true when item prices already include tax, so 合計 equals the item prices after',
-  '  discounts (内税, 税込, 内消費税等). It is false when tax is added after 小計 (外税, a 消費税 line added to',
-  '  小計).',
   '- "total" is the amount printed as 合計 (what was paid), not 小計, お預り or お釣り.',
   '- Put anything you could not place in "notes" in short Japanese, for example a discount on the whole',
   '  receipt, a coupon, points used, or a line you could not read. Leave "notes" empty otherwise.',
@@ -325,32 +319,10 @@ function receiptFromGemini_(r) {
       a: String(price),
       off: pct ? String(pct) : '',
       offYen: yen ? String(yen) : '',
-      rate: l.taxRate === 8 || l.taxRate === 10 ? l.taxRate : null,
-      net: price - (yen || Math.floor((price * (pct || 0)) / 100)),
     });
   });
-  const kept = lines.filter(Boolean);
-  const total = whole(r.total, 2 * MAX_RECEIPT_TOTAL);
-  // Giá đã gồm thuế (内税) hay thuế cộng ở cuối (外税)? Tin số in trên hoá đơn hơn lời Gemini: tổng các món sau
-  // giảm bằng 合計 (lệch vài yên do làm tròn) thì đã gồm thuế, 合計 lớn hơn thì thuế cộng ở cuối.
-  const sum = kept.reduce((a, l) => a + l.net, 0);
-  const included =
-    total !== null && Math.abs(total - sum) <= kept.length
-      ? true
-      : total !== null && total > sum
-        ? false
-        : r.pricesIncludeTax === true;
-  if (included) {
-    warnings.push('Giá trên hoá đơn đã gồm thuế (内税) nên ô Thuế % để 0. Nếu sai, chọn mức thuế ở "Thuế cả hoá đơn".');
-  }
-  const unknown = kept.filter((l) => !included && l.rate === null).length;
-  // Ô thuế bỏ trống nghĩa là "đã gồm thuế", nên không rõ mức thuế thì điền "?": trang báo sai và không cho
-  // lưu tới khi người dùng điền đúng mức thuế.
-  if (unknown) {
-    warnings.push(
-      unknown + ' món không rõ mức thuế (hiện "?"): điền ô Thuế % từng món, hoặc chọn ở "Thuế cả hoá đơn".',
-    );
-  }
+  // Thuế không lấy từ Gemini: mỗi siêu thị in khác nhau, nên người dùng đặt một mức cho cả hoá đơn trên trang
+  // và sửa riêng từng món nếu cần.
   const notes = Array.isArray(r.notes)
     ? r.notes
         .filter((n) => typeof n === 'string' && n.trim())
@@ -359,14 +331,8 @@ function receiptFromGemini_(r) {
     : [];
   return {
     date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
-    total,
-    lines: kept.map((l) => ({
-      w: l.w,
-      a: l.a,
-      off: l.off,
-      offYen: l.offYen,
-      tax: included ? '0' : l.rate === null ? '?' : String(l.rate),
-    })),
+    total: whole(r.total, 2 * MAX_RECEIPT_TOTAL),
+    lines: lines.filter(Boolean),
     warnings: warnings.concat(notes),
   };
 }
