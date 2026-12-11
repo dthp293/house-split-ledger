@@ -3,10 +3,6 @@
   <head>
     <base target="_top" />
     <meta charset="utf-8" />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&display=swap"
-    />
     <style>
       :root {
         --bg: #f4f5f8;
@@ -19,7 +15,7 @@
         --accent-soft: #e8ecfa;
         --good: #1e7a4c;
         --bad: #b03a3a;
-        --font: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -710,7 +706,9 @@
                 ><span>Thuế %</span><span>Ai dùng</span><span></span>
               </div>
               <div id="r-lines"></div>
-              <div class="actions"><button type="button" id="r-add">+ Thêm món</button></div>
+              <div class="actions">
+                <button type="button" id="r-add">+ Thêm món</button><span class="note">Tối đa 30 món.</span>
+              </div>
               <div id="r-taxes"></div>
               <div id="r-total" class="num"></div>
               <div id="r-check" class="note"></div>
@@ -924,6 +922,9 @@
 
       function render() {
         const R = D.result;
+        // Lỗi của từng dòng theo ID. Chỉ đọc khoá của chính đối tượng, để ID như "constructor" hay "toString"
+        // không lấy nhầm hàm có sẵn của mọi đối tượng và bị coi là dòng lỗi.
+        const errOf = (id) => (Object.hasOwn(R.errors, id) ? R.errors[id] : '');
         // form
         const sel = $('f-p'),
           keep = sel.value;
@@ -955,7 +956,7 @@
         D.items.forEach((it) => idCount.set(it.id, (idCount.get(it.id) || 0) + 1));
         const dup = (it) => idCount.get(it.id) > 1;
         // Tổng chi bỏ qua dòng lỗi, nên số khoản cũng vậy.
-        const okBuys = buys.filter((it) => !R.errors[it.id]).length;
+        const okBuys = buys.filter((it) => !errOf(it.id)).length;
         ['p-from', 'p-to', 'r-p'].forEach((id) => {
           const el = $(id),
             v = el.value;
@@ -975,7 +976,7 @@
                         `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}</span>`,
                     )
                     .join('');
-                  const err = R.errors[it.id];
+                  const err = errOf(it.id);
                   const del = dup(it)
                     ? ''
                     : pendingDelete === it.id
@@ -1027,7 +1028,7 @@
         $('paid-box').hidden = !pays.length;
         $('paid').innerHTML = pays
           .map((it) => {
-            const err = R.errors[it.id],
+            const err = errOf(it.id),
               to = it.ex.indexOf(false);
             const del = dup(it)
               ? ''
@@ -1042,7 +1043,7 @@
           .join('');
         // detail: mỗi người một danh sách mở/đóng, giữ trạng thái mở khi vẽ lại
         const openDetail = new Set([...$('detail').querySelectorAll('details[open]')].map((el) => el.dataset.i));
-        const okList = buys.filter((it) => !R.errors[it.id]);
+        const okList = buys.filter((it) => !errOf(it.id));
         $('detail').innerHTML = [0, 1, 2]
           .map((i) => {
             const share = new Map(R.detail[i].map((d) => [d.id, d]));
@@ -1068,7 +1069,7 @@
           ? D.history
               .map(
                 (h) =>
-                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n} khoản · tổng ${yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
+                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n === null ? '?' : h.n} khoản · tổng ${h.total === null ? '?' : yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
               )
               .join('') +
             // Chỉ 3 lần gần nhất; số lần là số do server đếm, không phải chữ từ sheet.
@@ -1184,6 +1185,9 @@
       /* ---------- Nhập cả hoá đơn ---------- */
       // Thuế người dùng tự sửa theo số in trên hoá đơn, theo từng mức (giữ lại khi thêm hay sửa món).
       let rTaxEdited = {};
+      // Tăng mỗi khi form hoá đơn mở lại, huỷ hay lưu: kết quả đọc ảnh về muộn của lần trước thì bỏ qua.
+      let rSeq = 0;
+      const R_MAX_LINES = 30;
       function rAddLine() {
         const row = document.createElement('div');
         row.className = 'r-line';
@@ -1233,13 +1237,16 @@
       // Vẽ lại ô thuế của từng mức (chỉ khi các món đổi, để không mất chỗ đang gõ trong ô thuế).
       function rUpdate() {
         const sums = rSums();
+        // Tiền thuế sửa tay chỉ dùng lại khi tổng của mức thuế đó vẫn như lúc sửa: xoá giá để gõ lại cùng số thì giữ,
+        // tổng đã khác (đổi giá, đổi thuế, thêm hay bớt món) thì bỏ và tính lại.
         Object.keys(rTaxEdited).forEach((k) => {
-          if (!sums.has(+k)) delete rTaxEdited[k];
+          if (sums.has(+k) && sums.get(+k) !== rTaxEdited[k].sum) delete rTaxEdited[k];
         });
+        $('r-add').disabled = $('r-lines').children.length >= R_MAX_LINES;
         $('r-taxes').innerHTML = [...sums]
           .map(([rate, sum]) => {
             const auto = Math.floor((sum * rate) / 100);
-            const v = rTaxEdited[rate] ?? String(auto);
+            const v = rTaxEdited[rate] ? rTaxEdited[rate].v : String(auto);
             return (
               '<label class="r-tax">Thuế ' +
               rate +
@@ -1259,7 +1266,7 @@
           .join('');
         rTotal();
       }
-      // Số 合計 in trên hoá đơn khi điền từ ảnh, để so với tổng tính ra; null khi nhập tay.
+      // Số 合計 Gemini đọc được khi điền từ ảnh (chữ in trên hoá đơn có thể làm nó sai, nên chỉ để tham khảo), để so với tổng tính ra; null khi nhập tay.
       let rPrinted = null;
       function rTotal() {
         let pre = 0,
@@ -1281,20 +1288,26 @@
           rPrinted === null || !pre
             ? ''
             : diff === 0
-              ? 'Khớp với 合計 in trên hoá đơn (' + yen(rPrinted) + ').'
+              ? 'Khớp với 合計 Gemini đọc được (' + yen(rPrinted) + '); vẫn đối chiếu với hoá đơn.'
               : 'Lệch ' +
                 yen(Math.abs(diff)) +
-                ' so với 合計 in trên hoá đơn (' +
+                ' so với 合計 Gemini đọc được (' +
                 yen(rPrinted) +
                 '): kiểm tra lại các món.';
         $('r-check').className = rPrinted !== null && pre && diff !== 0 ? 'err' : 'note';
       }
       function rReset() {
+        rSeq++;
         rTaxEdited = {};
         rPrinted = null;
+        // Mỗi hoá đơn bắt đầu lại từ thuế 8%, không mang theo mức của hoá đơn trước.
+        $('r-taxall').value = '8';
+        $('r-taxall').classList.remove('bad');
         $('r-lines').innerHTML = '';
         $('r-msg').textContent = '';
         $('r-photo-msg').className = 'note';
+        $('r-photo-msg').textContent = '';
+        $('r-photo-btn').disabled = false;
         rShowWarnings([]);
         $('receipt-form').classList.remove('tried');
         rAddLine();
@@ -1412,6 +1425,9 @@
         const file = $('r-photo').files[0];
         $('r-photo').value = ''; // chọn lại cùng ảnh vẫn đọc lại được
         if (!file) return;
+        const seq = rSeq;
+        // Form đã huỷ, lưu hay mở lại cho hoá đơn khác: không đụng tới nó nữa.
+        const stale = () => seq !== rSeq || $('receipt-form').hidden;
         $('r-photo-btn').disabled = true;
         $('r-photo-msg').className = 'note';
         $('r-photo-msg').textContent = 'Đang đọc ảnh, mất vài giây…';
@@ -1419,25 +1435,36 @@
         try {
           const img = await shrinkPhoto(file);
           const r = await call('readReceipt', img);
+          if (stale()) return;
           rFill(r);
           $('r-photo-msg').textContent =
             'Đã điền ' + r.lines.length + ' món từ ảnh. Kiểm tra từng món, chọn người dùng rồi mới bấm lưu.';
         } catch (e) {
+          if (stale()) return;
           $('r-photo-msg').className = 'err';
           $('r-photo-msg').textContent = msgOf(e);
         } finally {
-          $('r-photo-btn').disabled = false;
+          if (!stale()) $('r-photo-btn').disabled = false;
         }
       });
       $('r-cancel').onclick = () => {
+        rSeq++;
         $('receipt-form').hidden = true;
       };
-      $('r-add').onclick = () => rAddLine().querySelector('.r-w').focus();
+      $('r-add').onclick = () => {
+        if ($('r-lines').children.length >= R_MAX_LINES) return;
+        rAddLine().querySelector('.r-w').focus();
+      };
       $('r-lines').addEventListener('click', (e) => {
         const b = e.target.closest('.r-del');
         if (!b) return;
         b.closest('.r-line').remove();
         if (!$('r-lines').children.length) rAddLine();
+        // Mức thuế không còn món nào thì bỏ tiền thuế đã sửa tay của nó.
+        const sums = rSums();
+        Object.keys(rTaxEdited).forEach((k) => {
+          if (!sums.has(+k)) delete rTaxEdited[k];
+        });
         rUpdate();
       });
       $('r-lines').addEventListener('input', (e) => {
@@ -1464,7 +1491,8 @@
       $('r-taxes').addEventListener('input', (e) => {
         if (!e.target.dataset.rate) return;
         $('r-msg').textContent = '';
-        rTaxEdited[e.target.dataset.rate] = e.target.value;
+        const rate = e.target.dataset.rate;
+        rTaxEdited[rate] = { v: e.target.value, sum: rSums().get(+rate) };
         rTotal();
       });
       $('receipt-form').addEventListener('submit', async (e) => {
@@ -1520,6 +1548,7 @@
         );
         $('r-submit').disabled = false;
         if (ok) {
+          rSeq++;
           $('receipt-form').hidden = true;
           $('f-ok').textContent = 'Đã thêm hoá đơn ' + lines.length + ' món.';
         }

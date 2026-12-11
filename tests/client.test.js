@@ -12,6 +12,23 @@ const end = html.lastIndexOf('</script>');
 assert.ok(start >= 0 && end > start, 'src/index.html has one inline <script>');
 const script = html.slice(start + '<script>'.length, end);
 
+test('the manifest pins the permissions and lets the script call only Gemini', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'appsscript.json'), 'utf8'));
+  assert.deepEqual(m.oauthScopes, [
+    'https://www.googleapis.com/auth/spreadsheets.currentonly',
+    'https://www.googleapis.com/auth/script.external_request',
+  ]);
+  assert.deepEqual(m.urlFetchWhitelist, ['https://generativelanguage.googleapis.com/']);
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8');
+  for (const url of code.match(/https:\/\/[^'"\s]+/g)) assert.ok(url.startsWith(m.urlFetchWhitelist[0]), url);
+});
+
+test('the page loads nothing from other sites', () => {
+  assert.doesNotMatch(html, /<link[^>]+href="https?:/);
+  assert.doesNotMatch(html, /<script[^>]+src=/);
+  assert.doesNotMatch(html, /@import|fonts\.googleapis/);
+});
+
 test('the page script parses', () => {
   assert.doesNotThrow(() => new Function(script));
 });
@@ -84,7 +101,7 @@ test('recording a transfer sends the version and numbers seen when the form open
 test('recorded transfers are kept out of the purchase list and the purchase count', () => {
   assert.match(script, /buys = D\.items\.filter\(\(it\) => !it\.pay\)/);
   assert.match(script, /\$\{okBuys\} khoản/);
-  assert.match(script, /okBuys = buys\.filter\(\(it\) => !R\.errors\[it\.id\]\)/);
+  assert.match(script, /okBuys = buys\.filter\(\(it\) => !errOf\(it\.id\)\)/);
   assert.doesNotMatch(script, /\$\{D\.items\.length\} khoản/);
 });
 
@@ -224,6 +241,20 @@ test('the discount amount is filled in from the percentage, rounded down, and a 
   assert.match(fns.offError(300, 0, 300), /nhỏ hơn giá/);
 });
 
+test('row errors are looked up only as own keys, so an ID like constructor is not an error', () => {
+  const m = script.match(/const errOf = \(id\) => \(Object\.hasOwn\(R\.errors, id\) \? R\.errors\[id\] : ''\);/);
+  assert.ok(m);
+  assert.doesNotMatch(script, /R\.errors\[it\.id\]/);
+  assert.equal((script.match(/errOf\(it\.id\)/g) || []).length, 4);
+  const errOf = new Function('R', 'return ' + m[0].slice('const errOf = '.length, -1))({
+    errors: JSON.parse('{"__proto__":"lỗi","x":"lỗi x"}'),
+  });
+  assert.equal(errOf('constructor'), '');
+  assert.equal(errOf('toString'), '');
+  assert.equal(errOf('__proto__'), 'lỗi');
+  assert.equal(errOf('x'), 'lỗi x');
+});
+
 test('a receipt photo is shrunk, read without touching the data, and only fills the form for checking', () => {
   // Shrunk to a JPEG before it is sent; the server gets only the base64 part.
   assert.match(script, /2000 \/ Math\.max\(p\.w, p\.h\)/);
@@ -258,7 +289,9 @@ test('a receipt photo is shrunk, read without touching the data, and only fills 
   // Tax is not taken from the photo.
   assert.doesNotMatch(fill, /l\.tax/);
   // The total is compared with the printed 合計.
-  assert.match(script, /'Khớp với 合計 in trên hoá đơn \('/);
+  // Gemini reads 合計 too, so a match is only described as matching what Gemini read.
+  assert.match(script, /'Khớp với 合計 Gemini đọc được \('/);
+  assert.doesNotMatch(script, /合計 in trên hoá đơn/);
 });
 
 test('history shows the latest settles and says how many older ones are in the sheet', () => {
