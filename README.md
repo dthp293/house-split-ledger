@@ -78,7 +78,7 @@ The app sends the photo to Gemini only when someone presses the button, redrawn 
 
 ## Using the app
 
-Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit. The app puts a warning-only protection on each of its sheets, so editing one by hand first asks for confirmation. It can't lock them completely: the app runs as whoever uses it, so everyone who uses it needs edit access. A sheet that already has a protection keeps it.
+Do everything in the web app. The Google Sheet is where the data and the settlement history are kept: open it to look things up, not to edit. The app puts a warning-only protection on each of its sheets, so editing one by hand first asks for confirmation. It can't lock them completely: the app runs as whoever uses it, so everyone who uses it needs edit access. A sheet that already has a protection keeps it. The protection is set when the app makes a sheet; if someone removes it, saving the settings puts it back.
 
 Fields marked **\*** are required; the page says what is missing and outlines the empty field in red.
 
