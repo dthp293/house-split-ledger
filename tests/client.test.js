@@ -226,9 +226,15 @@ test('the discount amount is filled in from the percentage, rounded down, and a 
 
 test('a receipt photo is shrunk, read without touching the data, and only fills the form for checking', () => {
   // Shrunk to a JPEG before it is sent; the server gets only the base64 part.
-  assert.match(script, /2000 \/ Math\.max\(img\.naturalWidth, img\.naturalHeight\)/);
+  assert.match(script, /2000 \/ Math\.max\(p\.w, p\.h\)/);
   assert.match(script, /c\.toDataURL\('image\/jpeg', 0\.85\)/);
   assert.match(script, /data: d\.slice\(d\.indexOf\(','\) \+ 1\)/);
+  // The photo is opened without a blob: URL, which the Apps Script frame may block, and is always redrawn so
+  // its metadata (location, device, time) is never sent: a photo that can't be drawn says why instead.
+  assert.doesNotMatch(script, /createObjectURL/);
+  assert.match(script, /fr\.readAsDataURL\(file\)/);
+  assert.doesNotMatch(script, /type: file\.type/);
+  assert.match(script, /'ảnh HEIC của iPhone'/);
   // Read with call(), not run(): the answer is lines for the form, not new data, and nothing is saved.
   assert.match(script, /await call\('readReceipt', img\)/);
   assert.doesNotMatch(script, /run\('readReceipt'/);
