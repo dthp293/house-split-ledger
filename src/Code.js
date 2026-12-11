@@ -52,6 +52,43 @@ const MAX_ITEMS_TEXT = 40000;
 // Hoá đơn: tối đa bao nhiêu món, và tổng trước thuế tối đa (giữ tích số tiền × thuế trong phạm vi số nguyên chính xác).
 const MAX_RECEIPT_LINES = 30;
 const MAX_RECEIPT_TOTAL = 1e7;
+// Đọc ảnh hoá đơn bằng Gemini API (gói miễn phí). Khoá đặt ở Script Properties (GEMINI_API_KEY), không bao giờ
+// nằm trong code hay gửi về trang. Model đổi được bằng GEMINI_MODEL, khi Google ngừng model mặc định.
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// Ảnh gửi từ trang (base64): trang đã thu nhỏ còn vài trăm KB; giới hạn này chặn ảnh gốc gửi nhầm.
+const MAX_PHOTO_BASE64 = 4 * 1024 * 1024;
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// Thời gian đợi trước mỗi lần thử lại khi Gemini quá tải.
+const GEMINI_RETRY_WAITS_MS = [1000, 3000];
+// Số lần đọc ảnh tối đa của mỗi người: [số lần, trong bao nhiêu giây]. Chặn một người (kể cả người chỉ có quyền xem
+// sheet) gọi liên tục làm hết lượt miễn phí của cả nhà.
+const PHOTO_LIMITS = [
+  [6, 10 * 60],
+  [40, 6 * 60 * 60],
+];
+// Thông báo khi Gemini trả lời nhưng không dùng được câu trả lời, theo lý do.
+const GEMINI_UNUSABLE = {
+  blocked: 'Gemini từ chối đọc ảnh này (bộ lọc an toàn của Google). Thử ảnh khác hoặc nhập tay.',
+  cut: 'Câu trả lời của Gemini bị cắt giữa chừng, thường do hoá đơn quá dài; đã thử 2 lần. Chụp gần hơn cho chữ rõ, hoặc nhập tay.',
+  format: 'Gemini trả lời không đúng dạng, đã thử 2 lần. Bấm đọc lại, hoặc nhập tay nếu vẫn lỗi.',
+};
+const RECEIPT_PROMPT = [
+  'This is a photo of a Japanese shop receipt. Read it and answer with JSON only, in this shape:',
+  '{"date": "YYYY-MM-DD or empty", "total": number or null,',
+  ' "lines": [{"name": string, "price": number, "discountPercent": number or null,',
+  ' "discountYen": number or null}], "notes": [string]}',
+  'Rules:',
+  '- One entry in "lines" per purchased item, in receipt order. "name" is the item name as printed.',
+  '- "price" is the whole-yen amount printed for that item line (already multiplied by the quantity),',
+  '  before any discount.',
+  '- A discount line (値引, 割引, 引) right under an item belongs to that item: "discountYen" is the yen',
+  '  amount taken off (a positive number) and "discountPercent" the percentage if printed. Never list it',
+  '  as its own item.',
+  '- "total" is the amount printed as 合計 (what was paid), not 小計, お預り or お釣り.',
+  '- Put anything you could not place in "notes" in short Japanese, for example a discount on the whole',
+  '  receipt, a coupon, points used, or a line you could not read. Leave "notes" empty otherwise.',
+  '- Do not guess numbers you cannot read: leave that item out and add a note instead.',
+].join('\n');
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
@@ -113,6 +150,193 @@ function addReceipt(input) {
     setVersion_(st.version + 1);
     return pack_(read_());
   });
+}
+
+// Đọc ảnh hoá đơn, trả về các món để điền vào form "Nhập cả hoá đơn". Không ghi gì vào sheet: người dùng kiểm
+// tra, sửa rồi mới bấm lưu (addReceipt kiểm tra lại mọi thứ như khi gõ tay).
+// image: { data: base64 không có tiền tố "data:", type: 'image/jpeg' | 'image/png' | 'image/webp' }.
+function readReceipt(image) {
+  // Web app mở cho mọi người có URL: đọc sheet trước, để chỉ người được chia sẻ sheet mới dùng được khoá Gemini.
+  names_();
+  if (
+    !image ||
+    typeof image !== 'object' ||
+    PHOTO_TYPES.indexOf(image.type) < 0 ||
+    typeof image.data !== 'string' ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)
+  ) {
+    throw new Error('Ảnh không hợp lệ. Chọn ảnh JPEG, PNG hoặc WebP.');
+  }
+  if (image.data.length > MAX_PHOTO_BASE64) throw new Error('Ảnh quá lớn. Chọn ảnh khác hoặc chụp lại.');
+  photoQuota_();
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY');
+  if (!key) {
+    throw new Error(
+      'Chưa cài khoá Gemini. Chủ sheet thêm GEMINI_API_KEY vào Script Properties (xem README, mục đọc ảnh hoá đơn).',
+    );
+  }
+  const model = props.getProperty('GEMINI_MODEL') || GEMINI_MODEL;
+  if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(model)) throw new Error('GEMINI_MODEL trong Script Properties không hợp lệ.');
+  const request = {
+    method: 'post',
+    contentType: 'application/json',
+    // Khoá đi trong header, không đặt trong URL (URL có thể bị ghi vào log).
+    headers: { 'x-goog-api-key': key },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      contents: [{ parts: [{ text: RECEIPT_PROMPT }, { inline_data: { mime_type: image.type, data: image.data } }] }],
+      generationConfig: { responseMimeType: 'application/json' },
+    }),
+  };
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+  // Gemini không trả lời giống nhau mỗi lần: câu trả lời không dùng được thì hỏi lại một lần, trừ khi bị chặn.
+  let why = 'format';
+  for (let k = 1; k <= 2; k++) {
+    const got = geminiReceipt_(askGemini_(url, request));
+    if (got.receipt) return receiptFromGemini_(got.receipt);
+    why = got.why;
+    // Ghi vào nhật ký (trang Lần thực thi trong trình soạn thảo) để biết vì sao. Không ghi ảnh, khoá hay chữ trên hoá đơn.
+    console.log('Gemini: câu trả lời không dùng được (lần ' + k + '): ' + JSON.stringify(got.log));
+    if (why === 'blocked') break;
+  }
+  throw new Error(GEMINI_UNUSABLE[why]);
+}
+
+// Đếm số lần đọc ảnh của người đang dùng trong bộ nhớ đệm của script, theo khoá tạm của người đó (không cần
+// email hay quyền mới). Chỉ chặn ở mức gần đúng: hai lần gọi cùng lúc có thể cùng lọt qua.
+function photoQuota_() {
+  const cache = CacheService.getScriptCache();
+  const who = Session.getTemporaryActiveUserKey() || 'anon';
+  PHOTO_LIMITS.forEach(([max, secs]) => {
+    // Mỗi cửa sổ thời gian có khoá riêng theo mốc bắt đầu, nên tự hết hạn mà không cần dọn.
+    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
+    const n = Number(cache.get(key)) || 0;
+    if (n >= max) {
+      throw new Error(
+        'Bạn đã đọc ' +
+          max +
+          ' ảnh trong ' +
+          (secs >= 3600 ? secs / 3600 + ' giờ' : secs / 60 + ' phút') +
+          ' qua. Đợi một lúc rồi thử lại, hoặc nhập tay.',
+      );
+    }
+  });
+  PHOTO_LIMITS.forEach(([, secs]) => {
+    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
+    cache.put(key, String((Number(cache.get(key)) || 0) + 1), secs);
+  });
+}
+
+// Gửi yêu cầu tới Gemini và trả về phần thân đã đọc JSON (null nếu không phải JSON). Gemini quá tải (503) hay lỗi
+// tạm (500, 504) thường hết sau vài giây: đợi rồi thử lại, tối đa 2 lần. Lỗi không bị tính phí, chỉ tính vào lượt
+// miễn phí.
+function askGemini_(url, request) {
+  let res = UrlFetchApp.fetch(url, request);
+  for (const wait of GEMINI_RETRY_WAITS_MS) {
+    if ([500, 503, 504].indexOf(res.getResponseCode()) < 0) break;
+    Utilities.sleep(wait);
+    res = UrlFetchApp.fetch(url, request);
+  }
+  const code = res.getResponseCode();
+  if (code === 429) {
+    throw new Error(
+      'Đã hết lượt đọc ảnh miễn phí của Gemini (giới hạn mỗi phút hoặc mỗi ngày). Thử lại sau hoặc nhập tay.',
+    );
+  }
+  if (code === 402) {
+    // Chỉ project đã gắn thanh toán (trả trước) mới gặp lỗi này: gói miễn phí không có số dư.
+    throw new Error(
+      'Gemini báo hết tiền trả trước (mã 402): project của khoá này đang ở gói trả phí. Hãy dùng khoá của một project chưa gắn thanh toán.',
+    );
+  }
+  if (code === 400 || code === 401 || code === 403 || code === 404) {
+    throw new Error(
+      'Gemini từ chối yêu cầu (mã ' + code + '). Kiểm tra GEMINI_API_KEY và GEMINI_MODEL trong Script Properties.',
+    );
+  }
+  if (code === 500 || code === 503 || code === 504) {
+    throw new Error(
+      'Gemini đang quá tải (mã ' + code + '), đã thử lại 3 lần. Đợi vài phút rồi thử lại, hoặc nhập tay.',
+    );
+  }
+  if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
+  return safeJson_(res.getContentText());
+}
+
+// Lấy JSON hoá đơn từ câu trả lời của Gemini. Bỏ phần "suy nghĩ" của model (thought: true) và lấy từ dấu { đầu
+// tiên tới dấu } cuối cùng, vì đôi khi model thêm chữ hay dấu ``` quanh JSON. Không dùng được thì trả về lý do:
+// blocked (bị bộ lọc chặn), cut (bị cắt giữa chừng) hoặc format (sai dạng).
+function geminiReceipt_(body) {
+  const cand = body && Array.isArray(body.candidates) ? body.candidates[0] : null;
+  const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  const text = parts
+    .filter((x) => x && typeof x.text === 'string' && !x.thought)
+    .map((x) => x.text)
+    .join('');
+  const a = text.indexOf('{');
+  const b = text.lastIndexOf('}');
+  const r = a >= 0 && b > a ? safeJson_(text.slice(a, b + 1)) : null;
+  if (r && typeof r === 'object' && Array.isArray(r.lines)) return { receipt: r };
+  const short = (v) => (typeof v === 'string' ? v.slice(0, 40) : null);
+  const block = short(body && body.promptFeedback && body.promptFeedback.blockReason);
+  const finish = short(cand && cand.finishReason);
+  const why =
+    block || /SAFETY|PROHIBITED|BLOCKLIST|RECITATION/.test(finish || '')
+      ? 'blocked'
+      : finish === 'MAX_TOKENS'
+        ? 'cut'
+        : 'format';
+  return { why, log: { why, finishReason: finish, blockReason: block, textLength: text.length } };
+}
+
+// Đổi câu trả lời của Gemini thành các món cho form. Không tin gì trong đó: số phải là số nguyên trong giới hạn,
+// chữ bị cắt ngắn, món không dùng được thì bỏ và ghi lại trong cảnh báo.
+function receiptFromGemini_(r) {
+  const whole = (v, max) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
+  const warnings = [];
+  const lines = [];
+  r.lines.forEach((l, k) => {
+    const name = l && typeof l.name === 'string' ? l.name.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+    const price = l ? whole(l.price, MAX_RECEIPT_TOTAL) : null;
+    if (!name || !price) {
+      warnings.push('Bỏ qua dòng ' + (k + 1) + ' vì không đọc được tên hoặc giá.');
+      return;
+    }
+    if (lines.length >= MAX_RECEIPT_LINES) {
+      if (lines.length === MAX_RECEIPT_LINES)
+        warnings.push('Hoá đơn dài hơn ' + MAX_RECEIPT_LINES + ' món: chỉ điền ' + MAX_RECEIPT_LINES + ' món đầu.');
+      lines.push(null);
+      return;
+    }
+    const pct = whole(l.discountPercent, 100);
+    let yen = whole(l.discountYen, price - 1);
+    if (whole(l.discountYen, MAX_RECEIPT_TOTAL) !== null && yen === null) {
+      warnings.push('Món "' + name + '": tiền giảm không nhỏ hơn giá, đã bỏ.');
+    }
+    lines.push({
+      w: name,
+      a: String(price),
+      off: pct ? String(pct) : '',
+      offYen: yen ? String(yen) : '',
+    });
+  });
+  // Thuế không lấy từ Gemini: mỗi siêu thị in khác nhau, nên người dùng đặt một mức cho cả hoá đơn trên trang
+  // và sửa riêng từng món nếu cần.
+  const notes = Array.isArray(r.notes)
+    ? r.notes
+        .filter((n) => typeof n === 'string' && n.trim())
+        .slice(0, 10)
+        // Ghi chú là chữ Gemini tự viết, có thể bị chữ in trên hoá đơn "dặn" viết sai: ghi rõ nguồn để người đọc
+        // không coi đó là thông báo của app.
+        .map((n) => 'Gemini ghi chú (chưa kiểm tra): ' + n.trim().slice(0, 200))
+    : [];
+  return {
+    date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
+    total: whole(r.total, 2 * MAX_RECEIPT_TOTAL),
+    lines: lines.filter(Boolean),
+    warnings: warnings.concat(notes),
+  };
 }
 
 function deleteItem(id) {

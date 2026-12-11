@@ -245,6 +245,17 @@
         font-size: 12px;
         color: var(--muted);
       }
+      .receipt .r-photo {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 4px 0;
+      }
+      .receipt #r-warn {
+        margin: 4px 0;
+        padding-left: 1.2rem;
+      }
       .receipt .r-tax {
         display: flex;
         gap: 8px;
@@ -669,6 +680,31 @@
                   <select id="r-p" required></select
                 ></label>
               </div>
+              <div class="r-photo">
+                <button type="button" id="r-photo-btn">Đọc ảnh hoá đơn…</button
+                ><input type="file" id="r-photo" accept="image/*" hidden /><span id="r-photo-msg" class="note"
+                  >Điền sẵn các món từ ảnh để bạn kiểm tra. Ảnh được gửi tới Gemini (Google) để đọc và không được lưu
+                  lại.</span
+                >
+              </div>
+              <ul id="r-warn" class="err" hidden></ul>
+              <div class="r-photo">
+                <label
+                  >Thuế cả hoá đơn %
+                  <input
+                    type="text"
+                    id="r-taxall"
+                    class="tax num"
+                    inputmode="numeric"
+                    maxlength="3"
+                    value="8"
+                    placeholder="đã gồm"
+                    aria-label="Thuế cả hoá đơn (%), bỏ trống nếu giá đã gồm thuế" /></label
+                ><span class="note"
+                  >Mọi món dùng mức này (bỏ trống nếu giá đã gồm thuế). Món nào khác, như đồ ăn 8% và đồ dùng 10%, thì
+                  sửa ô Thuế % của món đó.</span
+                >
+              </div>
               <div class="r-line r-head" aria-hidden="true">
                 <span>Món</span><span>Giá trước thuế ¥</span><span>Giảm %</span><span>Tiền giảm ¥</span
                 ><span>Thuế %</span><span>Ai dùng</span><span></span>
@@ -677,6 +713,7 @@
               <div class="actions"><button type="button" id="r-add">+ Thêm món</button></div>
               <div id="r-taxes"></div>
               <div id="r-total" class="num"></div>
+              <div id="r-check" class="note"></div>
               <div class="actions">
                 <button type="submit" class="primary" id="r-submit">Lưu hoá đơn</button
                 ><button type="button" id="r-cancel">Huỷ</button><span id="r-msg" class="err"></span>
@@ -1148,7 +1185,6 @@
       // Thuế người dùng tự sửa theo số in trên hoá đơn, theo từng mức (giữ lại khi thêm hay sửa món).
       let rTaxEdited = {};
       function rAddLine() {
-        const prev = [...document.querySelectorAll('#r-lines .r-t')].pop();
         const row = document.createElement('div');
         row.className = 'r-line';
         row.innerHTML =
@@ -1157,7 +1193,7 @@
           '<label class="r-f"><span class="r-cap">Giảm %</span><input type="text" class="r-o tax num" inputmode="numeric" maxlength="3" placeholder="Giảm %" aria-label="Giảm giá (%)"></label>' +
           '<label class="r-f"><span class="r-cap">Tiền giảm ¥</span><input type="text" class="r-oy num" inputmode="numeric" placeholder="Tiền giảm ¥" aria-label="Tiền giảm (¥): tự tính từ phần trăm, sửa theo hoá đơn nếu khác"></label>' +
           '<label class="r-f"><span class="r-cap">Thuế %</span><input type="text" class="r-t tax num" inputmode="numeric" maxlength="3" placeholder="Thuế %" aria-label="Thuế (%)" value="' +
-          esc(prev ? prev.value : '8') +
+          esc($('r-taxall').value) +
           '"></label>' +
           '<span class="r-use chips">' +
           [0, 1, 2]
@@ -1223,6 +1259,8 @@
           .join('');
         rTotal();
       }
+      // Số 合計 in trên hoá đơn khi điền từ ảnh, để so với tổng tính ra; null khi nhập tay.
+      let rPrinted = null;
       function rTotal() {
         let pre = 0,
           tax = 0;
@@ -1238,11 +1276,26 @@
         $('r-total').textContent = pre
           ? 'Tổng hoá đơn: ' + yen(pre + tax) + ' (trước thuế ' + yen(pre) + ', thuế ' + yen(tax) + ')'
           : '';
+        const diff = pre + tax - rPrinted;
+        $('r-check').textContent =
+          rPrinted === null || !pre
+            ? ''
+            : diff === 0
+              ? 'Khớp với 合計 in trên hoá đơn (' + yen(rPrinted) + ').'
+              : 'Lệch ' +
+                yen(Math.abs(diff)) +
+                ' so với 合計 in trên hoá đơn (' +
+                yen(rPrinted) +
+                '): kiểm tra lại các món.';
+        $('r-check').className = rPrinted !== null && pre && diff !== 0 ? 'err' : 'note';
       }
       function rReset() {
         rTaxEdited = {};
+        rPrinted = null;
         $('r-lines').innerHTML = '';
         $('r-msg').textContent = '';
+        $('r-photo-msg').className = 'note';
+        rShowWarnings([]);
         $('receipt-form').classList.remove('tried');
         rAddLine();
       }
@@ -1254,6 +1307,128 @@
         $('receipt-form').hidden = false;
         $('r-lines').querySelector('.r-w').focus();
       };
+      /* ---------- Đọc ảnh hoá đơn ---------- */
+      // Cảnh báo từ server và từ Gemini là chữ ngoài: chỉ đặt bằng textContent, không ghép vào HTML.
+      function rShowWarnings(list) {
+        $('r-warn').replaceChildren(
+          ...list.map((w) => {
+            const li = document.createElement('li');
+            li.textContent = w;
+            return li;
+          }),
+        );
+        $('r-warn').hidden = !list.length;
+      }
+      // Đọc file thành data URL. Không dùng URL "blob:", vì trang Apps Script chạy trong iframe có thể chặn nó.
+      const fileUrl = (file) =>
+        new Promise((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(file);
+        });
+      // Mở ảnh để vẽ lên canvas: thử createImageBitmap trước, không được thì qua <img> với data URL.
+      async function openPhoto(file) {
+        if (window.createImageBitmap) {
+          try {
+            const b = await createImageBitmap(file);
+            return { src: b, w: b.width, h: b.height };
+          } catch {
+            // thử cách dưới
+          }
+        }
+        const img = new Image();
+        img.src = await fileUrl(file);
+        await img.decode();
+        return { src: img, w: img.naturalWidth, h: img.naturalHeight };
+      }
+      // Thu nhỏ ảnh (cạnh dài tối đa 2000 px, JPEG) trước khi gửi, để nhanh và nằm trong giới hạn của server.
+      // Ảnh luôn được vẽ lại, nên thông tin kèm theo (vị trí GPS, loại máy, giờ chụp) không bị gửi đi. Không gửi
+      // nguyên file, kể cả khi trình duyệt không vẽ được ảnh.
+      async function shrinkPhoto(file) {
+        const p = await openPhoto(file).catch(() => null);
+        if (p && p.w && p.h) {
+          const k = Math.min(1, 2000 / Math.max(p.w, p.h));
+          const c = document.createElement('canvas');
+          c.width = Math.round(p.w * k);
+          c.height = Math.round(p.h * k);
+          c.getContext('2d').drawImage(p.src, 0, 0, c.width, c.height);
+          const d = c.toDataURL('image/jpeg', 0.85);
+          if (d.startsWith('data:image/jpeg;base64,')) return { type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) };
+        }
+        // Tên và loại file có thể sai: ảnh iPhone đổi đuôi thành .PNG vẫn là HEIC bên trong. Xem vài byte đầu.
+        const head = new Uint8Array(
+          await file
+            .slice(0, 12)
+            .arrayBuffer()
+            .catch(() => new ArrayBuffer(0)),
+        );
+        const tag = String.fromCharCode(...head.slice(4, 12));
+        const heic =
+          /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(tag) || /heic|heif/i.test(file.type + ' ' + file.name);
+        throw new Error(
+          heic
+            ? 'Đây là ảnh HEIC của iPhone (dù tên file có thể là .PNG hay .JPG), trình duyệt này không mở được. Mở web app trên iPhone hoặc trong Safari rồi chọn lại ảnh, hoặc trên Mac mở ảnh bằng Preview → Export → JPEG.'
+            : 'Trình duyệt không mở được ảnh này (' +
+                (file.type || 'không rõ loại') +
+                '). Chọn ảnh JPEG hoặc PNG, ví dụ chụp màn hình ảnh hoá đơn hoặc chọn ảnh ngay trên điện thoại.',
+        );
+      }
+      // Điền các món đọc được vào form, thay cho các dòng đang có. Người dùng vẫn phải kiểm tra rồi bấm lưu.
+      function rFill(r) {
+        rTaxEdited = {};
+        $('r-lines').innerHTML = '';
+        r.lines.forEach((l) => {
+          const row = rAddLine();
+          row.querySelector('.r-w').value = l.w;
+          row.querySelector('.r-a').value = l.a;
+          row.querySelector('.r-o').value = l.off;
+          const oy = row.querySelector('.r-oy');
+          if (l.offYen) {
+            oy.value = l.offYen;
+            oy.dataset.edited = '1';
+          }
+          syncOff(row.querySelector('.r-a'), row.querySelector('.r-o'), oy);
+        });
+        if (!r.lines.length) rAddLine();
+        if (r.date) $('r-date').value = r.date;
+        rPrinted = r.total;
+        rShowWarnings(r.warnings);
+        rUpdate();
+      }
+      $('r-photo-btn').onclick = () => $('r-photo').click();
+      // Thuế cả hoá đơn: đổi mức này thì mọi món chưa sửa riêng đổi theo, rồi tính lại tổng.
+      $('r-taxall').addEventListener('input', () => {
+        const v = $('r-taxall').value;
+        $('r-taxall').classList.toggle('bad', Number.isNaN(taxOf(v)));
+        document.querySelectorAll('#r-lines .r-t').forEach((t) => {
+          if (t.dataset.own) return;
+          t.value = v;
+          t.classList.toggle('bad', Number.isNaN(taxOf(v)));
+        });
+        rUpdate();
+      });
+      $('r-photo').addEventListener('change', async () => {
+        const file = $('r-photo').files[0];
+        $('r-photo').value = ''; // chọn lại cùng ảnh vẫn đọc lại được
+        if (!file) return;
+        $('r-photo-btn').disabled = true;
+        $('r-photo-msg').className = 'note';
+        $('r-photo-msg').textContent = 'Đang đọc ảnh, mất vài giây…';
+        $('r-msg').textContent = '';
+        try {
+          const img = await shrinkPhoto(file);
+          const r = await call('readReceipt', img);
+          rFill(r);
+          $('r-photo-msg').textContent =
+            'Đã điền ' + r.lines.length + ' món từ ảnh. Kiểm tra từng món, chọn người dùng rồi mới bấm lưu.';
+        } catch (e) {
+          $('r-photo-msg').className = 'err';
+          $('r-photo-msg').textContent = msgOf(e);
+        } finally {
+          $('r-photo-btn').disabled = false;
+        }
+      });
       $('r-cancel').onclick = () => {
         $('receipt-form').hidden = true;
       };
@@ -1269,7 +1444,12 @@
         $('r-msg').textContent = '';
         const t = e.target,
           row = t.closest('.r-line');
-        if (t.classList.contains('r-t')) t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+        if (t.classList.contains('r-t')) {
+          t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+          // Món sửa thuế riêng giữ mức của nó khi đổi thuế cả hoá đơn; sửa về bằng mức chung thì lại đi theo.
+          if (t.value.trim() === $('r-taxall').value.trim()) delete t.dataset.own;
+          else t.dataset.own = '1';
+        }
         if (row) {
           const oy = row.querySelector('.r-oy');
           if (t === oy) {

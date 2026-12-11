@@ -224,6 +224,43 @@ test('the discount amount is filled in from the percentage, rounded down, and a 
   assert.match(fns.offError(300, 0, 300), /nhỏ hơn giá/);
 });
 
+test('a receipt photo is shrunk, read without touching the data, and only fills the form for checking', () => {
+  // Shrunk to a JPEG before it is sent; the server gets only the base64 part.
+  assert.match(script, /2000 \/ Math\.max\(p\.w, p\.h\)/);
+  assert.match(script, /c\.toDataURL\('image\/jpeg', 0\.85\)/);
+  assert.match(script, /data: d\.slice\(d\.indexOf\(','\) \+ 1\)/);
+  // The photo is opened without a blob: URL, which the Apps Script frame may block, and is always redrawn so
+  // its metadata (location, device, time) is never sent: a photo that can't be drawn says why instead.
+  assert.doesNotMatch(script, /createObjectURL/);
+  assert.match(script, /fr\.readAsDataURL\(file\)/);
+  assert.doesNotMatch(script, /type: file\.type/);
+  // A HEIC photo is recognised from its first bytes even when it is named .PNG.
+  assert.match(script, /file\s*\.slice\(0, 12\)/);
+  assert.match(script, /\^ftyp\(heic\|heix\|hevc/);
+  assert.match(script, /'Đây là ảnh HEIC của iPhone/);
+  // Read with call(), not run(): the answer is lines for the form, not new data, and nothing is saved.
+  assert.match(script, /await call\('readReceipt', img\)/);
+  assert.doesNotMatch(script, /run\('readReceipt'/);
+  // What Gemini read goes into fields and text only, never into HTML.
+  const fill = script.match(/function rFill\(r\) \{[\s\S]*?\n {6}\}/)[0];
+  assert.doesNotMatch(fill, /innerHTML = (?!'')/);
+  assert.match(fill, /\.value = l\.w;/);
+  const warn = script.match(/function rShowWarnings\(list\) \{[\s\S]*?\n {6}\}/)[0];
+  assert.match(warn, /li\.textContent = w;/);
+  assert.doesNotMatch(warn, /innerHTML/);
+  // A discount amount read from the receipt is kept, not recomputed from the percentage.
+  assert.match(fill, /oy\.dataset\.edited = '1';/);
+  // One tax rate for the whole receipt; lines follow it unless their own tax was changed.
+  assert.match(html, /id="r-taxall"/);
+  assert.match(script, /esc\(\$\('r-taxall'\)\.value\)/);
+  assert.match(script, /if \(t\.dataset\.own\) return;/);
+  assert.match(script, /else t\.dataset\.own = '1';/);
+  // Tax is not taken from the photo.
+  assert.doesNotMatch(fill, /l\.tax/);
+  // The total is compared with the printed 合計.
+  assert.match(script, /'Khớp với 合計 in trên hoá đơn \('/);
+});
+
 test('history shows the latest settles and says how many older ones are in the sheet', () => {
   assert.match(script, /D\.historyCount > D\.history\.length/);
   assert.match(script, /' lần cũ hơn xem trong trang "Lịch sử chốt"/);
