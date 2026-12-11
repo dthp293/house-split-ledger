@@ -178,6 +178,7 @@ let props;
 let fetches;
 let gemini;
 let sleeps;
+let logs;
 
 beforeEach(() => beforeEachReset());
 
@@ -209,6 +210,7 @@ function beforeEachReset() {
     },
     HtmlService: {},
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }) },
+    console: { log: (m) => logs.push(m) },
     UrlFetchApp: {
       fetch: (url, opt) => {
         fetches.push({ url, opt });
@@ -220,6 +222,7 @@ function beforeEachReset() {
   props = {};
   fetches = [];
   sleeps = [];
+  logs = [];
   gemini = () => [500, ''];
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
@@ -1420,13 +1423,6 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
     gemini = () => [code, '{"error":{"message":"secret detail"}}'];
     assert.throws(() => app.readReceipt(photo), msg, String(code));
   }
-  // A blocked answer or one that isn't the receipt JSON.
-  for (const body of ['{"promptFeedback":{"blockReason":"SAFETY"}}', 'not json']) {
-    gemini = () => [200, body];
-    assert.throws(() => app.readReceipt(photo), /không đọc được hoá đơn/);
-  }
-  gemini = geminiSays({ lines: 'x' });
-  assert.throws(() => app.readReceipt(photo), /không đọc được hoá đơn/);
 });
 
 test('when Gemini is overloaded the request is tried again after 1 and 3 seconds', () => {
@@ -1452,6 +1448,54 @@ test('when Gemini is overloaded the request is tried again after 1 and 3 seconds
     assert.throws(() => app.readReceipt(photo));
     assert.equal(fetches.length, 1, String(code));
   }
+});
+
+test('an answer that is not the receipt JSON is asked again once, logged, and explained by its reason', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  const say =
+    (parts, extra = {}) =>
+    () => [200, JSON.stringify({ candidates: [{ content: { parts }, ...extra }] })];
+  const good = '{"lines":[{"name":"A","price":100,"taxRate":8}]}';
+  // Text around the JSON and the model's thoughts are skipped.
+  gemini = say([
+    { text: 'thinking {not json}', thought: true },
+    { text: 'Here it is:\n```json\n' + good + '\n```\nDone.' },
+  ]);
+  assert.equal(app.readReceipt(photo).lines[0].w, 'A');
+  assert.equal(fetches.length, 1);
+  // A bad answer, then a good one: the second is used.
+  fetches = [];
+  const answers = [say([{ text: 'Sorry, I cannot.' }]), say([{ text: good }])];
+  gemini = (...a) => answers.shift()(...a);
+  assert.equal(app.readReceipt(photo).lines.length, 1);
+  assert.equal(fetches.length, 2);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /^Gemini: câu trả lời không dùng được \(lần 1\): /);
+  assert.deepEqual(JSON.parse(logs[0].slice(logs[0].indexOf('{'))), {
+    why: 'format',
+    finishReason: null,
+    blockReason: null,
+    textLength: 16,
+  });
+  // Each reason has its own message. Cut answers and wrong shapes are asked twice; blocked ones once.
+  const cases = [
+    [say([{ text: '{"lines":[{"name":"A","pri' }], { finishReason: 'MAX_TOKENS' }), /bị cắt giữa chừng/, 2],
+    [() => [200, '{"promptFeedback":{"blockReason":"SAFETY"}}'], /bộ lọc an toàn/, 1],
+    [say([], { finishReason: 'IMAGE_SAFETY' }), /bộ lọc an toàn/, 1],
+    [() => [200, 'not json'], /không đúng dạng, đã thử 2 lần/, 2],
+    [geminiSays({ lines: 'x' }), /không đúng dạng/, 2],
+  ];
+  for (const [answer, msg, tries] of cases) {
+    fetches = [];
+    logs = [];
+    gemini = answer;
+    assert.throws(() => app.readReceipt(photo), msg, String(msg));
+    assert.equal(fetches.length, tries, String(msg));
+    assert.equal(logs.length, tries, String(msg));
+  }
+  // The log never holds the key, the photo or what was read.
+  assert.ok(logs.every((l) => !/k"|aGVsbG8|lines/.test(l)));
 });
 
 test('reading a photo first reads the sheet, so people the sheet is not shared with cannot use the key', () => {
