@@ -60,6 +60,12 @@ const MAX_PHOTO_BASE64 = 4 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 // Thời gian đợi trước mỗi lần thử lại khi Gemini quá tải.
 const GEMINI_RETRY_WAITS_MS = [1000, 3000];
+// Số lần đọc ảnh tối đa của mỗi người: [số lần, trong bao nhiêu giây]. Chặn một người (kể cả người chỉ có quyền xem
+// sheet) gọi liên tục làm hết lượt miễn phí của cả nhà.
+const PHOTO_LIMITS = [
+  [6, 10 * 60],
+  [40, 6 * 60 * 60],
+];
 // Thông báo khi Gemini trả lời nhưng không dùng được câu trả lời, theo lý do.
 const GEMINI_UNUSABLE = {
   blocked: 'Gemini từ chối đọc ảnh này (bộ lọc an toàn của Google). Thử ảnh khác hoặc nhập tay.',
@@ -78,9 +84,12 @@ const RECEIPT_PROMPT = [
   '- A discount line (値引, 割引, 引) right under an item belongs to that item: "discountYen" is the yen',
   '  amount taken off (a positive number) and "discountPercent" the percentage if printed. Never list it',
   '  as its own item.',
-  '- "taxRate" is 8 for items marked as reduced rate (※, 軽, ＊ or similar), otherwise 10.',
-  '- "pricesIncludeTax" is true when item prices already include tax (内税, 税込), false when tax is',
-  '  added at the end (外税).',
+  '- "taxRate" is the tax rate of that item, always given, even when prices already include tax: 8 for',
+  '  items marked as reduced rate (※, 軽, ＊, 8% or similar, usually food and drinks), otherwise 10. Use the tax',
+  '  summary lines (8%対象, 10%対象) to check.',
+  '- "pricesIncludeTax" is true when item prices already include tax, so 合計 equals the item prices after',
+  '  discounts (内税, 税込, 内消費税等). It is false when tax is added after 小計 (外税, a 消費税 line added to',
+  '  小計).',
   '- "total" is the amount printed as 合計 (what was paid), not 小計, お預り or お釣り.',
   '- Put anything you could not place in "notes" in short Japanese, for example a discount on the whole',
   '  receipt, a coupon, points used, or a line you could not read. Leave "notes" empty otherwise.',
@@ -165,6 +174,7 @@ function readReceipt(image) {
     throw new Error('Ảnh không hợp lệ. Chọn ảnh JPEG, PNG hoặc WebP.');
   }
   if (image.data.length > MAX_PHOTO_BASE64) throw new Error('Ảnh quá lớn. Chọn ảnh khác hoặc chụp lại.');
+  photoQuota_();
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GEMINI_API_KEY');
   if (!key) {
@@ -197,6 +207,31 @@ function readReceipt(image) {
     if (why === 'blocked') break;
   }
   throw new Error(GEMINI_UNUSABLE[why]);
+}
+
+// Đếm số lần đọc ảnh của người đang dùng trong bộ nhớ đệm của script, theo khoá tạm của người đó (không cần
+// email hay quyền mới). Chỉ chặn ở mức gần đúng: hai lần gọi cùng lúc có thể cùng lọt qua.
+function photoQuota_() {
+  const cache = CacheService.getScriptCache();
+  const who = Session.getTemporaryActiveUserKey() || 'anon';
+  PHOTO_LIMITS.forEach(([max, secs]) => {
+    // Mỗi cửa sổ thời gian có khoá riêng theo mốc bắt đầu, nên tự hết hạn mà không cần dọn.
+    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
+    const n = Number(cache.get(key)) || 0;
+    if (n >= max) {
+      throw new Error(
+        'Bạn đã đọc ' +
+          max +
+          ' ảnh trong ' +
+          (secs >= 3600 ? secs / 3600 + ' giờ' : secs / 60 + ' phút') +
+          ' qua. Đợi một lúc rồi thử lại, hoặc nhập tay.',
+      );
+    }
+  });
+  PHOTO_LIMITS.forEach(([, secs]) => {
+    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
+    cache.put(key, String((Number(cache.get(key)) || 0) + 1), secs);
+  });
 }
 
 // Gửi yêu cầu tới Gemini và trả về phần thân đã đọc JSON (null nếu không phải JSON). Gemini quá tải (503) hay lỗi
@@ -285,18 +320,37 @@ function receiptFromGemini_(r) {
     if (whole(l.discountYen, MAX_RECEIPT_TOTAL) !== null && yen === null) {
       warnings.push('Món "' + name + '": tiền giảm không nhỏ hơn giá, đã bỏ.');
     }
-    const rate = r.pricesIncludeTax === true ? 0 : l.taxRate === 8 || l.taxRate === 10 ? l.taxRate : null;
-    // Ô thuế bỏ trống nghĩa là "đã gồm thuế", nên không rõ mức thuế thì điền "?": trang báo sai và không cho
-    // lưu tới khi người dùng điền đúng mức thuế.
-    if (rate === null) warnings.push('Món "' + name + '": không rõ mức thuế, hãy điền ô Thuế %.');
     lines.push({
       w: name,
       a: String(price),
       off: pct ? String(pct) : '',
       offYen: yen ? String(yen) : '',
-      tax: rate === null ? '?' : String(rate),
+      rate: l.taxRate === 8 || l.taxRate === 10 ? l.taxRate : null,
+      net: price - (yen || Math.floor((price * (pct || 0)) / 100)),
     });
   });
+  const kept = lines.filter(Boolean);
+  const total = whole(r.total, 2 * MAX_RECEIPT_TOTAL);
+  // Giá đã gồm thuế (内税) hay thuế cộng ở cuối (外税)? Tin số in trên hoá đơn hơn lời Gemini: tổng các món sau
+  // giảm bằng 合計 (lệch vài yên do làm tròn) thì đã gồm thuế, 合計 lớn hơn thì thuế cộng ở cuối.
+  const sum = kept.reduce((a, l) => a + l.net, 0);
+  const included =
+    total !== null && Math.abs(total - sum) <= kept.length
+      ? true
+      : total !== null && total > sum
+        ? false
+        : r.pricesIncludeTax === true;
+  if (included) {
+    warnings.push('Giá trên hoá đơn đã gồm thuế (内税) nên ô Thuế % để 0. Nếu sai, chọn mức thuế ở "Thuế cả hoá đơn".');
+  }
+  const unknown = kept.filter((l) => !included && l.rate === null).length;
+  // Ô thuế bỏ trống nghĩa là "đã gồm thuế", nên không rõ mức thuế thì điền "?": trang báo sai và không cho
+  // lưu tới khi người dùng điền đúng mức thuế.
+  if (unknown) {
+    warnings.push(
+      unknown + ' món không rõ mức thuế (hiện "?"): điền ô Thuế % từng món, hoặc chọn ở "Thuế cả hoá đơn".',
+    );
+  }
   const notes = Array.isArray(r.notes)
     ? r.notes
         .filter((n) => typeof n === 'string' && n.trim())
@@ -305,8 +359,14 @@ function receiptFromGemini_(r) {
     : [];
   return {
     date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
-    total: whole(r.total, 2 * MAX_RECEIPT_TOTAL),
-    lines: lines.filter(Boolean),
+    total,
+    lines: kept.map((l) => ({
+      w: l.w,
+      a: l.a,
+      off: l.off,
+      offYen: l.offYen,
+      tax: included ? '0' : l.rate === null ? '?' : String(l.rate),
+    })),
     warnings: warnings.concat(notes),
   };
 }
