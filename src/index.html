@@ -1340,13 +1340,22 @@
           const d = c.toDataURL('image/jpeg', 0.85);
           if (d.startsWith('data:image/jpeg;base64,')) return { type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) };
         }
-        const kind = /heic|heif/i.test(file.type + ' ' + file.name)
-          ? 'ảnh HEIC của iPhone'
-          : file.type || 'không rõ loại';
+        // Tên và loại file có thể sai: ảnh iPhone đổi đuôi thành .PNG vẫn là HEIC bên trong. Xem vài byte đầu.
+        const head = new Uint8Array(
+          await file
+            .slice(0, 12)
+            .arrayBuffer()
+            .catch(() => new ArrayBuffer(0)),
+        );
+        const tag = String.fromCharCode(...head.slice(4, 12));
+        const heic =
+          /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(tag) || /heic|heif/i.test(file.type + ' ' + file.name);
         throw new Error(
-          'Trình duyệt không mở được ảnh này (' +
-            kind +
-            '). Chọn ảnh JPEG hoặc PNG, ví dụ chụp màn hình ảnh hoá đơn hoặc chọn ảnh ngay trên điện thoại.',
+          heic
+            ? 'Đây là ảnh HEIC của iPhone (dù tên file có thể là .PNG hay .JPG), trình duyệt này không mở được. Mở web app trên iPhone hoặc trong Safari rồi chọn lại ảnh, hoặc trên Mac mở ảnh bằng Preview → Export → JPEG.'
+            : 'Trình duyệt không mở được ảnh này (' +
+                (file.type || 'không rõ loại') +
+                '). Chọn ảnh JPEG hoặc PNG, ví dụ chụp màn hình ảnh hoá đơn hoặc chọn ảnh ngay trên điện thoại.',
         );
       }
       // Điền các món đọc được vào form, thay cho các dòng đang có. Người dùng vẫn phải kiểm tra rồi bấm lưu.
