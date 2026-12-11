@@ -688,6 +688,12 @@
                 >
               </div>
               <ul id="r-warn" class="err" hidden></ul>
+              <div class="r-photo" id="r-taxall">
+                <span class="note">Thuế cả hoá đơn:</span><button type="button" data-taxall="8">8%</button
+                ><button type="button" data-taxall="10">10%</button
+                ><button type="button" data-taxall="">Đã gồm thuế</button
+                ><span class="note">Đặt cho mọi món; vẫn sửa được ô Thuế % của từng món (đồ ăn 8%, đồ dùng 10%).</span>
+              </div>
               <div class="r-line r-head" aria-hidden="true">
                 <span>Món</span><span>Giá trước thuế ¥</span><span>Giảm %</span><span>Tiền giảm ¥</span
                 ><span>Thuế %</span><span>Ai dùng</span><span></span>
@@ -1384,6 +1390,16 @@
         rUpdate();
       }
       $('r-photo-btn').onclick = () => $('r-photo').click();
+      // Đặt cùng một mức thuế cho mọi món (bỏ trống là đã gồm thuế), rồi tính lại tổng.
+      $('r-taxall').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-taxall]');
+        if (!b) return;
+        document.querySelectorAll('#r-lines .r-t').forEach((t) => {
+          t.value = b.dataset.taxall;
+          t.classList.remove('bad');
+        });
+        rUpdate();
+      });
       $('r-photo').addEventListener('change', async () => {
         const file = $('r-photo').files[0];
         $('r-photo').value = ''; // chọn lại cùng ảnh vẫn đọc lại được
