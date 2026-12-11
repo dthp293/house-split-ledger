@@ -1346,7 +1346,7 @@ test('a receipt photo is sent to Gemini with the key in a header and comes back 
       { w: 'たまご', a: '258', off: '', offYen: '' },
       { w: '洗剤', a: '438', off: '', offYen: '' },
     ],
-    warnings: ['クーポン -50'],
+    warnings: ['Gemini ghi chú (chưa kiểm tra): クーポン -50'],
   });
   assert.equal(rowsOf(), before); // nothing is written until the receipt is saved
   assert.equal(fetches.length, 1);
@@ -1508,7 +1508,7 @@ test('an answer that is not the receipt JSON is asked again once, logged, and ex
   assert.ok(logs.every((l) => !/k"|aGVsbG8|lines/.test(l)));
 });
 
-test('each person can read only a few photos in a row, so nobody can use up the free quota', () => {
+test("everyone, the sheet's editors included, can read only a few photos in a row, so nobody can use up the free quota", () => {
   app.getData();
   props.GEMINI_API_KEY = 'k';
   gemini = geminiSays({ lines: [{ name: 'A', price: 100, taxRate: 8 }] });
