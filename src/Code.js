@@ -60,6 +60,12 @@ const MAX_PHOTO_BASE64 = 4 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 // Thời gian đợi trước mỗi lần thử lại khi Gemini quá tải.
 const GEMINI_RETRY_WAITS_MS = [1000, 3000];
+// Thông báo khi Gemini trả lời nhưng không dùng được câu trả lời, theo lý do.
+const GEMINI_UNUSABLE = {
+  blocked: 'Gemini từ chối đọc ảnh này (bộ lọc an toàn của Google). Thử ảnh khác hoặc nhập tay.',
+  cut: 'Câu trả lời của Gemini bị cắt giữa chừng, thường do hoá đơn quá dài; đã thử 2 lần. Chụp gần hơn cho chữ rõ, hoặc nhập tay.',
+  format: 'Gemini trả lời không đúng dạng, đã thử 2 lần. Bấm đọc lại, hoặc nhập tay nếu vẫn lỗi.',
+};
 const RECEIPT_PROMPT = [
   'This is a photo of a Japanese shop receipt. Read it and answer with JSON only, in this shape:',
   '{"date": "YYYY-MM-DD or empty", "pricesIncludeTax": true or false, "total": number or null,',
@@ -180,8 +186,23 @@ function readReceipt(image) {
     }),
   };
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
-  // Gemini quá tải (503) hay lỗi tạm (500, 504) thường hết sau vài giây: đợi rồi thử lại, tối đa 2 lần.
-  // Lỗi không bị tính phí, chỉ tính vào lượt miễn phí.
+  // Gemini không trả lời giống nhau mỗi lần: câu trả lời không dùng được thì hỏi lại một lần, trừ khi bị chặn.
+  let why = 'format';
+  for (let k = 1; k <= 2; k++) {
+    const got = geminiReceipt_(askGemini_(url, request));
+    if (got.receipt) return receiptFromGemini_(got.receipt);
+    why = got.why;
+    // Ghi vào nhật ký (trang Lần thực thi trong trình soạn thảo) để biết vì sao. Không ghi ảnh, khoá hay chữ trên hoá đơn.
+    console.log('Gemini: câu trả lời không dùng được (lần ' + k + '): ' + JSON.stringify(got.log));
+    if (why === 'blocked') break;
+  }
+  throw new Error(GEMINI_UNUSABLE[why]);
+}
+
+// Gửi yêu cầu tới Gemini và trả về phần thân đã đọc JSON (null nếu không phải JSON). Gemini quá tải (503) hay lỗi
+// tạm (500, 504) thường hết sau vài giây: đợi rồi thử lại, tối đa 2 lần. Lỗi không bị tính phí, chỉ tính vào lượt
+// miễn phí.
+function askGemini_(url, request) {
   let res = UrlFetchApp.fetch(url, request);
   for (const wait of GEMINI_RETRY_WAITS_MS) {
     if ([500, 503, 504].indexOf(res.getResponseCode()) < 0) break;
@@ -211,23 +232,38 @@ function readReceipt(image) {
     );
   }
   if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
-  return receiptFromGemini_(safeJson_(res.getContentText()));
+  return safeJson_(res.getContentText());
+}
+
+// Lấy JSON hoá đơn từ câu trả lời của Gemini. Bỏ phần "suy nghĩ" của model (thought: true) và lấy từ dấu { đầu
+// tiên tới dấu } cuối cùng, vì đôi khi model thêm chữ hay dấu ``` quanh JSON. Không dùng được thì trả về lý do:
+// blocked (bị bộ lọc chặn), cut (bị cắt giữa chừng) hoặc format (sai dạng).
+function geminiReceipt_(body) {
+  const cand = body && Array.isArray(body.candidates) ? body.candidates[0] : null;
+  const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  const text = parts
+    .filter((x) => x && typeof x.text === 'string' && !x.thought)
+    .map((x) => x.text)
+    .join('');
+  const a = text.indexOf('{');
+  const b = text.lastIndexOf('}');
+  const r = a >= 0 && b > a ? safeJson_(text.slice(a, b + 1)) : null;
+  if (r && typeof r === 'object' && Array.isArray(r.lines)) return { receipt: r };
+  const short = (v) => (typeof v === 'string' ? v.slice(0, 40) : null);
+  const block = short(body && body.promptFeedback && body.promptFeedback.blockReason);
+  const finish = short(cand && cand.finishReason);
+  const why =
+    block || /SAFETY|PROHIBITED|BLOCKLIST|RECITATION/.test(finish || '')
+      ? 'blocked'
+      : finish === 'MAX_TOKENS'
+        ? 'cut'
+        : 'format';
+  return { why, log: { why, finishReason: finish, blockReason: block, textLength: text.length } };
 }
 
 // Đổi câu trả lời của Gemini thành các món cho form. Không tin gì trong đó: số phải là số nguyên trong giới hạn,
 // chữ bị cắt ngắn, món không dùng được thì bỏ và ghi lại trong cảnh báo.
-function receiptFromGemini_(body) {
-  const cand = body && Array.isArray(body.candidates) ? body.candidates[0] : null;
-  const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
-  const text = parts
-    .map((x) => (x && typeof x.text === 'string' ? x.text : ''))
-    .join('')
-    .trim()
-    .replace(/^```(?:json)?\s*|\s*```$/g, '');
-  const r = safeJson_(text);
-  if (!r || typeof r !== 'object' || !Array.isArray(r.lines)) {
-    throw new Error('Gemini không đọc được hoá đơn trong ảnh này. Thử chụp rõ hơn, thẳng hơn, hoặc nhập tay.');
-  }
+function receiptFromGemini_(r) {
   const whole = (v, max) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : null);
   const warnings = [];
   const lines = [];
