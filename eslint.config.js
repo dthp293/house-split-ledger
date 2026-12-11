@@ -3,7 +3,7 @@ const globals = require('globals');
 const html = require('eslint-plugin-html');
 
 // Functions that Apps Script calls by name (doGet) or the page calls through google.script.run.
-const SERVER_ENTRY_POINTS = '^(doGet|getData|addItem|addReceipt|deleteItem|saveSettings|settle|markPaid)$';
+const SERVER_ENTRY_POINTS = '^(doGet|getData|addItem|addReceipt|deleteItem|saveSettings|settle|markPaid|readReceipt)$';
 
 module.exports = [
   { ignores: ['node_modules/'] },
@@ -17,6 +17,8 @@ module.exports = [
         SpreadsheetApp: 'readonly',
         HtmlService: 'readonly',
         LockService: 'readonly',
+        PropertiesService: 'readonly',
+        UrlFetchApp: 'readonly',
         Utilities: 'readonly',
       },
     },
