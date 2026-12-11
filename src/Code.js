@@ -171,7 +171,6 @@ function readReceipt(image) {
     throw new Error('Ảnh không hợp lệ. Chọn ảnh JPEG, PNG hoặc WebP.');
   }
   if (image.data.length > MAX_PHOTO_BASE64) throw new Error('Ảnh quá lớn. Chọn ảnh khác hoặc chụp lại.');
-  photoQuota_();
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GEMINI_API_KEY');
   if (!key) {
@@ -181,6 +180,8 @@ function readReceipt(image) {
   }
   const model = props.getProperty('GEMINI_MODEL') || GEMINI_MODEL;
   if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(model)) throw new Error('GEMINI_MODEL trong Script Properties không hợp lệ.');
+  // Đếm lượt sau khi chắc chắn sẽ gọi Gemini: thử khi chưa cài khoá thì không mất lượt.
+  photoQuota_();
   const request = {
     method: 'post',
     contentType: 'application/json',
@@ -310,7 +311,11 @@ function receiptFromGemini_(r) {
       lines.push(null);
       return;
     }
-    const pct = whole(l.discountPercent, 100);
+    // Giảm 100% không lưu được (tiền giảm phải nhỏ hơn giá), nên bỏ ngay ở đây và báo.
+    const pct = whole(l.discountPercent, 99);
+    if (pct === null && whole(l.discountPercent, 100) === 100) {
+      warnings.push('Món "' + name + '": giảm 100% không hợp lệ, đã bỏ.');
+    }
     let yen = whole(l.discountYen, price - 1);
     if (whole(l.discountYen, MAX_RECEIPT_TOTAL) !== null && yen === null) {
       warnings.push('Món "' + name + '": tiền giảm không nhỏ hơn giá, đã bỏ.');
@@ -1050,10 +1055,11 @@ function validPlan_(p) {
   const carry = (c) => validCarry_(c);
   if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
   if (!str(p.id) || !p.id || !str(p.when) || !str(p.tx)) return false;
-  if (!Array.isArray(p.ids) || !p.ids.every(str)) return false;
+  // ID rỗng sẽ xoá mọi dòng chưa có ID (dòng gõ tay), mà lịch sử không ghi lại.
+  if (!Array.isArray(p.ids) || !p.ids.every((x) => str(x) && x !== '')) return false;
   if (!carry(p.carry) || (p.before !== undefined && !carry(p.before))) return false;
   if (!count(p.total) || !count(p.version) || (p.n !== undefined && !count(p.n))) return false;
-  // m (có từ khi lịch sử ghi số tiền lúc chốt): mỗi dòng [người trả 0–2, số tiền, "101" là ai dùng].
+  // m (có từ khi lịch sử ghi số tiền lúc chốt): mỗi dòng [người trả 0–2, số tiền, cờ "không dùng" của 3 người, ví dụ "010"].
   if (p.m === undefined) return true;
   return (
     Array.isArray(p.m) &&
@@ -1183,10 +1189,13 @@ function renamePersonSheets_(oldNames, newNames) {
     const s = ss.getSheetByName(personSheetName_(oldNames[i]));
     if (!s || !isOwnPersonSheet_(s)) return;
     s.setName('~' + Utilities.getUuid());
-    moves.push([s, personSheetName_(newNames[i])]);
+    moves.push([s, personSheetName_(newNames[i]), personSheetName_(oldNames[i])]);
   });
-  moves.forEach(([s, name]) => {
+  // Tên mới đã là trang người dùng tự tạo: trả trang về tên cũ, không để lại trang tạm "~…". Trang web sẽ cảnh báo
+  // về trang trùng tên đó (xem foreignPersonSheets_).
+  moves.forEach(([s, name, old]) => {
     if (!ss.getSheetByName(name)) s.setName(name);
+    else if (!ss.getSheetByName(old)) s.setName(old);
   });
 }
 
