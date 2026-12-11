@@ -1342,9 +1342,9 @@ test('a receipt photo is sent to Gemini with the key in a header and comes back 
     date: '2026-12-10',
     total: 1076,
     lines: [
-      { w: '牛乳 1000ml', a: '298', off: '20', offYen: '60', tax: '8' },
-      { w: 'たまご', a: '258', off: '', offYen: '', tax: '8' },
-      { w: '洗剤', a: '438', off: '', offYen: '', tax: '10' },
+      { w: '牛乳 1000ml', a: '298', off: '20', offYen: '60' },
+      { w: 'たまご', a: '258', off: '', offYen: '' },
+      { w: '洗剤', a: '438', off: '', offYen: '' },
     ],
     warnings: ['クーポン -50'],
   });
@@ -1358,9 +1358,12 @@ test('a receipt photo is sent to Gemini with the key in a header and comes back 
   const body = JSON.parse(opt.payload);
   assert.deepEqual(body.contents[0].parts[1], { inline_data: { mime_type: 'image/jpeg', data: 'aGVsbG8=' } });
   assert.equal(body.generationConfig.responseMimeType, 'application/json');
+  // Tax is set on the page for the whole receipt, so Gemini isn't asked for it.
+  assert.doesNotMatch(body.contents[0].parts[0].text, /taxRate|pricesIncludeTax/);
+  assert.ok(r.lines.every((l) => !('tax' in l)));
 });
 
-test('what Gemini reads is checked: bad lines are left out with a warning, and an unknown tax rate cannot be saved as is', () => {
+test('what Gemini reads is checked: bad lines are left out with a warning', () => {
   app.getData();
   props.GEMINI_API_KEY = 'k';
   props.GEMINI_MODEL = 'gemini-3.1-flash-lite';
@@ -1383,61 +1386,16 @@ test('what Gemini reads is checked: bad lines are left out with a warning, and a
   assert.equal(r.date, '');
   assert.equal(r.total, null);
   assert.deepEqual(r.lines, [
-    { w: 'B'.repeat(100), a: '200', off: '', offYen: '', tax: '10' },
-    { w: 'C', a: '300', off: '', offYen: '', tax: '?' },
-    { w: '<b>D</b>', a: '50', off: '', offYen: '', tax: '10' },
+    { w: 'B'.repeat(100), a: '200', off: '', offYen: '' },
+    { w: 'C', a: '300', off: '', offYen: '' },
+    { w: '<b>D</b>', a: '50', off: '', offYen: '' },
   ]);
   assert.deepEqual(r.warnings, [
     'Bỏ qua dòng 1 vì không đọc được tên hoặc giá.',
     'Bỏ qua dòng 2 vì không đọc được tên hoặc giá.',
     'Món "' + 'B'.repeat(100) + '": tiền giảm không nhỏ hơn giá, đã bỏ.',
     'Bỏ qua dòng 6 vì không đọc được tên hoặc giá.',
-    '1 món không rõ mức thuế (hiện "?"): điền ô Thuế % từng món, hoặc chọn ở "Thuế cả hoá đơn".',
   ]);
-  // Prices that already include tax get an empty tax rate, as when typed by hand.
-  gemini = geminiSays({ pricesIncludeTax: true, lines: [{ name: 'E', price: 108, taxRate: 8 }] });
-  assert.equal(app.readReceipt(photo).lines[0].tax, '0');
-});
-
-test('whether prices include tax is taken from the printed total, and every line keeps its own rate', () => {
-  app.getData();
-  props.GEMINI_API_KEY = 'k';
-  const lines = [
-    { name: '牛乳', price: 200, discountPercent: 10, taxRate: 8 }, // 180 after the discount
-    { name: '洗剤', price: 300, taxRate: 10 },
-  ];
-  // 合計 = 180 + 300: prices already include tax, even though Gemini said they don't.
-  gemini = geminiSays({ pricesIncludeTax: false, total: 480, lines });
-  let r = app.readReceipt(photo);
-  assert.deepEqual(
-    r.lines.map((l) => l.tax),
-    ['0', '0'],
-  );
-  assert.match(r.warnings.join('\n'), /đã gồm thuế \(内税\)/);
-  // 合計 = 180 + 300 plus 8% and 10% tax: tax is added at the end, each line keeps its rate, even though Gemini
-  // said prices include tax.
-  cache.clear();
-  gemini = geminiSays({ pricesIncludeTax: true, total: 524, lines });
-  r = app.readReceipt(photo);
-  assert.deepEqual(
-    r.lines.map((l) => l.tax),
-    ['8', '10'],
-  );
-  assert.doesNotMatch(r.warnings.join('\n'), /内税/);
-  // Without a printed total Gemini's answer is used.
-  cache.clear();
-  gemini = geminiSays({ pricesIncludeTax: true, lines });
-  assert.deepEqual(
-    app.readReceipt(photo).lines.map((l) => l.tax),
-    ['0', '0'],
-  );
-  // Rounding by a yen or so still counts as tax included.
-  cache.clear();
-  gemini = geminiSays({ total: 481, lines });
-  assert.deepEqual(
-    app.readReceipt(photo).lines.map((l) => l.tax),
-    ['0', '0'],
-  );
 });
 
 test('a long receipt fills only the first 30 lines and says so', () => {
