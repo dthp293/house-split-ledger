@@ -19,6 +19,8 @@ module.exports = [
         LockService: 'readonly',
         PropertiesService: 'readonly',
         console: 'readonly',
+        CacheService: 'readonly',
+        Session: 'readonly',
         UrlFetchApp: 'readonly',
         Utilities: 'readonly',
       },
