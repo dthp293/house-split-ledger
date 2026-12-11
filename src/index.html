@@ -688,11 +688,22 @@
                 >
               </div>
               <ul id="r-warn" class="err" hidden></ul>
-              <div class="r-photo" id="r-taxall">
-                <span class="note">Thuế cả hoá đơn:</span><button type="button" data-taxall="8">8%</button
-                ><button type="button" data-taxall="10">10%</button
-                ><button type="button" data-taxall="">Đã gồm thuế</button
-                ><span class="note">Đặt cho mọi món; vẫn sửa được ô Thuế % của từng món (đồ ăn 8%, đồ dùng 10%).</span>
+              <div class="r-photo">
+                <label
+                  >Thuế cả hoá đơn %
+                  <input
+                    type="text"
+                    id="r-taxall"
+                    class="tax num"
+                    inputmode="numeric"
+                    maxlength="3"
+                    value="8"
+                    placeholder="đã gồm"
+                    aria-label="Thuế cả hoá đơn (%), bỏ trống nếu giá đã gồm thuế" /></label
+                ><span class="note"
+                  >Mọi món dùng mức này (bỏ trống nếu giá đã gồm thuế). Món nào khác, như đồ ăn 8% và đồ dùng 10%, thì
+                  sửa ô Thuế % của món đó.</span
+                >
               </div>
               <div class="r-line r-head" aria-hidden="true">
                 <span>Món</span><span>Giá trước thuế ¥</span><span>Giảm %</span><span>Tiền giảm ¥</span
@@ -1174,7 +1185,6 @@
       // Thuế người dùng tự sửa theo số in trên hoá đơn, theo từng mức (giữ lại khi thêm hay sửa món).
       let rTaxEdited = {};
       function rAddLine() {
-        const prev = [...document.querySelectorAll('#r-lines .r-t')].pop();
         const row = document.createElement('div');
         row.className = 'r-line';
         row.innerHTML =
@@ -1183,7 +1193,7 @@
           '<label class="r-f"><span class="r-cap">Giảm %</span><input type="text" class="r-o tax num" inputmode="numeric" maxlength="3" placeholder="Giảm %" aria-label="Giảm giá (%)"></label>' +
           '<label class="r-f"><span class="r-cap">Tiền giảm ¥</span><input type="text" class="r-oy num" inputmode="numeric" placeholder="Tiền giảm ¥" aria-label="Tiền giảm (¥): tự tính từ phần trăm, sửa theo hoá đơn nếu khác"></label>' +
           '<label class="r-f"><span class="r-cap">Thuế %</span><input type="text" class="r-t tax num" inputmode="numeric" maxlength="3" placeholder="Thuế %" aria-label="Thuế (%)" value="' +
-          esc(prev ? prev.value : '8') +
+          esc($('r-taxall').value) +
           '"></label>' +
           '<span class="r-use chips">' +
           [0, 1, 2]
@@ -1379,9 +1389,6 @@
             oy.dataset.edited = '1';
           }
           syncOff(row.querySelector('.r-a'), row.querySelector('.r-o'), oy);
-          const t = row.querySelector('.r-t');
-          t.value = l.tax;
-          t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
         });
         if (!r.lines.length) rAddLine();
         if (r.date) $('r-date').value = r.date;
@@ -1390,13 +1397,14 @@
         rUpdate();
       }
       $('r-photo-btn').onclick = () => $('r-photo').click();
-      // Đặt cùng một mức thuế cho mọi món (bỏ trống là đã gồm thuế), rồi tính lại tổng.
-      $('r-taxall').addEventListener('click', (e) => {
-        const b = e.target.closest('[data-taxall]');
-        if (!b) return;
+      // Thuế cả hoá đơn: đổi mức này thì mọi món chưa sửa riêng đổi theo, rồi tính lại tổng.
+      $('r-taxall').addEventListener('input', () => {
+        const v = $('r-taxall').value;
+        $('r-taxall').classList.toggle('bad', Number.isNaN(taxOf(v)));
         document.querySelectorAll('#r-lines .r-t').forEach((t) => {
-          t.value = b.dataset.taxall;
-          t.classList.remove('bad');
+          if (t.dataset.own) return;
+          t.value = v;
+          t.classList.toggle('bad', Number.isNaN(taxOf(v)));
         });
         rUpdate();
       });
@@ -1436,7 +1444,12 @@
         $('r-msg').textContent = '';
         const t = e.target,
           row = t.closest('.r-line');
-        if (t.classList.contains('r-t')) t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+        if (t.classList.contains('r-t')) {
+          t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+          // Món sửa thuế riêng giữ mức của nó khi đổi thuế cả hoá đơn; sửa về bằng mức chung thì lại đi theo.
+          if (t.value.trim() === $('r-taxall').value.trim()) delete t.dataset.own;
+          else t.dataset.own = '1';
+        }
         if (row) {
           const oy = row.querySelector('.r-oy');
           if (t === oy) {
