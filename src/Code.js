@@ -58,6 +58,8 @@ const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 // Ảnh gửi từ trang (base64): trang đã thu nhỏ còn vài trăm KB; giới hạn này chặn ảnh gốc gửi nhầm.
 const MAX_PHOTO_BASE64 = 4 * 1024 * 1024;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// Thời gian đợi trước mỗi lần thử lại khi Gemini quá tải.
+const GEMINI_RETRY_WAITS_MS = [1000, 3000];
 const RECEIPT_PROMPT = [
   'This is a photo of a Japanese shop receipt. Read it and answer with JSON only, in this shape:',
   '{"date": "YYYY-MM-DD or empty", "pricesIncludeTax": true or false, "total": number or null,',
@@ -166,20 +168,26 @@ function readReceipt(image) {
   }
   const model = props.getProperty('GEMINI_MODEL') || GEMINI_MODEL;
   if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(model)) throw new Error('GEMINI_MODEL trong Script Properties không hợp lệ.');
-  const res = UrlFetchApp.fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
-    {
-      method: 'post',
-      contentType: 'application/json',
-      // Khoá đi trong header, không đặt trong URL (URL có thể bị ghi vào log).
-      headers: { 'x-goog-api-key': key },
-      muteHttpExceptions: true,
-      payload: JSON.stringify({
-        contents: [{ parts: [{ text: RECEIPT_PROMPT }, { inline_data: { mime_type: image.type, data: image.data } }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  );
+  const request = {
+    method: 'post',
+    contentType: 'application/json',
+    // Khoá đi trong header, không đặt trong URL (URL có thể bị ghi vào log).
+    headers: { 'x-goog-api-key': key },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      contents: [{ parts: [{ text: RECEIPT_PROMPT }, { inline_data: { mime_type: image.type, data: image.data } }] }],
+      generationConfig: { responseMimeType: 'application/json' },
+    }),
+  };
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+  // Gemini quá tải (503) hay lỗi tạm (500, 504) thường hết sau vài giây: đợi rồi thử lại, tối đa 2 lần.
+  // Lỗi không bị tính phí, chỉ tính vào lượt miễn phí.
+  let res = UrlFetchApp.fetch(url, request);
+  for (const wait of GEMINI_RETRY_WAITS_MS) {
+    if ([500, 503, 504].indexOf(res.getResponseCode()) < 0) break;
+    Utilities.sleep(wait);
+    res = UrlFetchApp.fetch(url, request);
+  }
   const code = res.getResponseCode();
   if (code === 429) {
     throw new Error(
@@ -195,6 +203,11 @@ function readReceipt(image) {
   if (code === 400 || code === 401 || code === 403 || code === 404) {
     throw new Error(
       'Gemini từ chối yêu cầu (mã ' + code + '). Kiểm tra GEMINI_API_KEY và GEMINI_MODEL trong Script Properties.',
+    );
+  }
+  if (code === 500 || code === 503 || code === 504) {
+    throw new Error(
+      'Gemini đang quá tải (mã ' + code + '), đã thử lại 3 lần. Đợi vài phút rồi thử lại, hoặc nhập tay.',
     );
   }
   if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
