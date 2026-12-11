@@ -279,8 +279,16 @@ test('over many settle periods nobody drifts: carry always equals an exact ledge
   }
 });
 
+// Rows next to each other are deleted with one call, so a blank row splits the book into two blocks:
+// a settle can then stop between them.
+function splitBook() {
+  const s = sheets['Khoản mua'];
+  s.rows.splice(3, 0, []);
+}
+
 function settleStoppingAfter(deletes) {
   const d = payAll(addSample());
+  if (deletes > 0) splitBook();
   sheets['Khoản mua'].failDeleteAfter = deletes;
   assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
   sheets['Khoản mua'].failDeleteAfter = Infinity;
@@ -698,11 +706,12 @@ test('a row copied while it is being deleted makes the delete refuse instead of 
 
 test('settling deletes the right rows even if someone inserts a row in the sheet meanwhile', () => {
   addSample();
+  splitBook();
   const s = sheets['Khoản mua'];
-  const del = s.deleteRow.bind(s);
+  const del = s.deleteRows.bind(s);
   let once = true;
-  s.deleteRow = (i) => {
-    del(i);
+  s.deleteRows = (i, n) => {
+    del(i, n);
     if (once) {
       once = false;
       s.rows.splice(1, 0, ['typed-in', '2026-12-02', 'Gõ tay', 1, 500, true, true, true]); // inserted above
@@ -710,7 +719,10 @@ test('settling deletes the right rows even if someone inserts a row in the sheet
   };
   settleAll(app.getData());
   assert.deepEqual(
-    s.rows.slice(1).map((r) => r[0]),
+    s.rows
+      .slice(1)
+      .filter((r) => r[0] !== undefined)
+      .map((r) => r[0]),
     ['typed-in'],
   );
   const g = app.getData();
@@ -1738,6 +1750,50 @@ test('every sheet of the app gets a warning-only protection once, and existing p
     assert.match(pr[0].description, /web app/);
   }
   assert.deepEqual(sheets['Lịch sử chốt'].protections, [{ warningOnly: false, description: 'của chủ sheet' }]);
+});
+
+test('a protection removed by hand comes back when the settings are saved, not on every write', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  sheets['Khoản mua'].protections = [];
+  app.addItem(item(0, 100));
+  assert.deepEqual(sheets['Khoản mua'].protections, []); // ordinary writes skip the check, to stay fast
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.equal(sheets['Khoản mua'].protections.length, 1);
+  assert.equal(sheets['Khoản mua'].protections[0].warningOnly, true);
+});
+
+test('a spending sheet deleted by hand is made again, protected, on the next write', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300)));
+  delete sheets['Chi tiêu - Bình'];
+  app.addItem(item(1, 60));
+  assert.equal(sheets['Chi tiêu - Bình'].protections.length, 1);
+  assert.ok(personRows('Bình').length > 3);
+});
+
+test('a main sheet made again by the app is protected too', () => {
+  app.addItem(item(0, 100));
+  delete sheets['Lịch sử chốt']; // nothing settled yet, so the app may make it again
+  app.addItem(item(0, 100));
+  assert.equal(sheets['Lịch sử chốt'].protections.length, 1);
+});
+
+test('every call checks the sheet layout again, even right after a call that passed', () => {
+  app.addItem(item(0, 100));
+  sheets['Khoản mua'].rows[0][5] = 'Ghi chú'; // a column inserted by hand in F
+  assert.throws(() => app.addItem(item(0, 100)), /Cột F–H/);
+  assert.throws(() => app.getData(), /Cột F–H/);
+});
+
+test('saving the same names keeps the spending sheets as they are; a new name rebuilds them', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300)));
+  const s = sheets['Chi tiêu - An'];
+  s.rows[5][1] = 'sửa tay';
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.equal(s.rows[5][1], 'sửa tay');
+  app.saveSettings({ names: ['An', 'Bình', 'Chí'] });
+  assert.notEqual(s.rows[5][1], 'sửa tay');
 });
 
 const groupsOf = (s) => s.groups.map((g) => [g.start, g.n, g.collapsed]).sort((a, b) => a[0] - b[0]);

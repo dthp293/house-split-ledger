@@ -117,7 +117,10 @@ class FakeSheet {
     this.boldRows = new Set();
   }
   deleteRows(start, n) {
-    assert.ok(start >= 1 && start + n - 1 <= this.maxRows && n < this.maxRows - this.frozen);
+    if (this.failDeleteAfter-- <= 0) throw new Error('Exceeded maximum execution time');
+    // Like Sheets: the grid shrinks, and every non-frozen row cannot be deleted at once.
+    if (n >= this.maxRows - this.frozen) throw new Error('It is not possible to delete all non-frozen rows.');
+    assert.ok(start >= 1 && start + n - 1 <= this.maxRows);
     this.rows.splice(start - 1, n);
     this.maxRows -= n;
     this.groups = this.groups.filter((g) => g.start + g.n - 1 < start);
