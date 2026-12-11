@@ -327,7 +327,9 @@ function receiptFromGemini_(r) {
     ? r.notes
         .filter((n) => typeof n === 'string' && n.trim())
         .slice(0, 10)
-        .map((n) => n.trim().slice(0, 200))
+        // Ghi chú là chữ Gemini tự viết, có thể bị chữ in trên hoá đơn "dặn" viết sai: ghi rõ nguồn để người đọc
+        // không coi đó là thông báo của app.
+        .map((n) => 'Gemini ghi chú (chưa kiểm tra): ' + n.trim().slice(0, 200))
     : [];
   return {
     date: typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : '',
