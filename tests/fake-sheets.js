@@ -50,6 +50,19 @@ class FakeSheet {
   getLastRow() {
     return this.rows.length;
   }
+  // Like Sheets: from A1 to the last row and the last column that hold anything.
+  getDataRange() {
+    let w = 1;
+    this.rows.forEach((r) => {
+      for (let c = (r || []).length; c > w; c--) {
+        if (cell(r[c - 1]) !== '') {
+          w = c;
+          break;
+        }
+      }
+    });
+    return this.getRange(1, 1, Math.max(this.rows.length, 1), w);
+  }
   getRange(r, c, nr = 1, nc = 1) {
     const rows = this.rows;
     const sheet = this;

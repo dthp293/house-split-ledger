@@ -11,8 +11,28 @@ const CODE = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8
 
 let counting = false;
 let calls = 0;
+let reads = 0; // values read from a sheet: the calls that wait for Google
+let reading = false;
 const hit = () => {
   if (counting) calls++;
+};
+// Calls that change what the sheets hold, counted to check that the app never uses values it read before a write.
+const WRITES = new Set([
+  'setValue',
+  'setValues',
+  'appendRow',
+  'deleteRow',
+  'deleteRows',
+  'insertRowsAfter',
+  'clear',
+  'setName',
+]);
+let writes = 0;
+let personWrites = 0;
+const wrote = (sheet, m) => {
+  if (!WRITES.has(m)) return;
+  writes++;
+  if (sheet.name.startsWith('Chi tiêu')) personWrites++;
 };
 // Count every call on a sheet and on the ranges it returns.
 for (const m of Object.getOwnPropertyNames(FakeSheet.prototype)) {
@@ -20,12 +40,26 @@ for (const m of Object.getOwnPropertyNames(FakeSheet.prototype)) {
   const f = FakeSheet.prototype[m];
   FakeSheet.prototype[m] = function (...args) {
     hit();
+    wrote(this, m);
+    const sheet = this;
     const r = f.apply(this, args);
     if (m === 'getRange') {
       for (const k of Object.keys(r)) {
         if (typeof r[k] !== 'function') continue;
         const g = r[k];
-        r[k] = (...b) => (hit(), g.apply(r, b));
+        if (k === 'getValues' || k === 'getValue') {
+          r[k] = (...b) => {
+            hit();
+            if (reading) return g.apply(r, b);
+            if (counting) reads++;
+            reading = true;
+            try {
+              return g.apply(r, b);
+            } finally {
+              reading = false;
+            }
+          };
+        } else r[k] = (...b) => (hit(), wrote(sheet, k), g.apply(r, b));
       }
     }
     return r;
@@ -38,6 +72,8 @@ const spreadsheet = {
   getSheetByName: (n) => (hit(), sheets[n] || null),
   insertSheet: (n) => {
     hit();
+    writes++;
+    personWrites++;
     sheets[n] = new FakeSheet(n);
     sheets[n].book = sheets;
     return sheets[n];
@@ -61,6 +97,18 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(CODE, ctx);
+// Each call keeps the values it read until it writes; every write must be followed by dirty_() before the next read.
+let cleanAt = 0;
+let personCleanAt = 0;
+for (const [fn, wrap] of [
+  ['begin_', () => ((cleanAt = writes), (personCleanAt = personWrites))],
+  ['dirty_', (people) => ((cleanAt = writes), people && (personCleanAt = personWrites))],
+  ['vals_', (name) => assert.equal(writes, cleanAt, 'read "' + name + '" after a write without dirty_()')],
+  ['personSheet_', (t) => assert.equal(personWrites, personCleanAt, 'read "' + t + '" after it changed')],
+]) {
+  const f = ctx[fn];
+  ctx[fn] = (...a) => (wrap(...a), f(...a));
+}
 const J = (x) => JSON.parse(JSON.stringify(x));
 const call = (fn, ...args) => J(ctx[fn](...J(args)));
 const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
@@ -74,6 +122,7 @@ const payAll = (d) => {
 };
 function count(fn) {
   calls = 0;
+  reads = 0;
   counting = true;
   try {
     return fn();
@@ -97,33 +146,77 @@ before(() => {
 
 test('loading the page reads each sheet once', () => {
   count(() => call('getData'));
-  assert.ok(calls <= 60, String(calls));
+  // 3 main sheets, A1 of the 3 spending sheets, and "Cài đặt" again to see whether anyone wrote meanwhile.
+  assert.equal(reads, 7);
+  assert.ok(calls <= 32, String(calls));
 });
 
 test('adding, deleting and recording a transfer each make a small, fixed number of calls', () => {
   d = count(() => call('addItem', item(0, 1234)));
-  assert.ok(calls <= 75, 'addItem ' + calls);
+  // The 3 main sheets before the lock work, again before writing (to catch a column inserted meanwhile) and again
+  // for the answer, plus A1 of the 3 spending sheets.
+  assert.equal(reads, 12, 'addItem reads');
+  assert.ok(calls <= 60, 'addItem ' + calls);
   const lines = [1, 2, 3, 4, 5].map((k) => ({ w: 'M' + k, a: String(100 * k), tax: '8', ex: [false, false, false] }));
   d = count(() => call('addReceipt', { date: '2026-12-01', p: 1, lines, taxes: {} }));
-  assert.ok(calls <= 75, 'addReceipt ' + calls);
+  assert.equal(reads, 12, 'addReceipt reads');
+  assert.ok(calls <= 60, 'addReceipt ' + calls);
   const id = d.items[0].id;
   d = count(() => call('deleteItem', id));
-  assert.ok(calls <= 75, 'deleteItem ' + calls);
+  assert.ok(reads <= 15, 'deleteItem reads ' + reads);
+  assert.ok(calls <= 60, 'deleteItem ' + calls);
   const t = d.result.transfers[0];
   d = count(() => call('markPaid', d.version, shownOf(d), { ...t, date: '2026-12-05' }));
-  assert.ok(calls <= 75, 'markPaid ' + calls);
+  assert.equal(reads, 12, 'markPaid reads');
+  assert.ok(calls <= 60, 'markPaid ' + calls);
 });
 
 test('settling deletes the whole book in one call instead of row by row', () => {
   d = payAll(d);
   const rows = d.items.length;
   assert.ok(rows > 25);
-  d = count(() => call('settle', d.version, shownOf(d)));
+  const book = sheets['Khoản mua'];
+  const deletes = [];
+  const deleteRow = book.deleteRow;
+  const deleteRows = book.deleteRows;
+  book.deleteRow = (...a) => (deletes.push(['deleteRow', ...a]), deleteRow.apply(book, a));
+  book.deleteRows = (...a) => (deletes.push(['deleteRows', ...a]), deleteRows.apply(book, a));
+  try {
+    d = count(() => call('settle', d.version, shownOf(d)));
+  } finally {
+    delete book.deleteRow;
+    delete book.deleteRows;
+  }
   assert.equal(d.items.length, 0);
-  assert.ok(calls <= 170, String(calls));
+  assert.deepEqual(deletes, [['deleteRows', 2, rows]]);
+  assert.ok(calls <= 165, String(calls));
 });
 
 test('saving the same names does not rebuild the spending sheets', () => {
   d = count(() => call('saveSettings', { names: d.names }));
-  assert.ok(calls <= 85, String(calls));
+  assert.ok(calls <= 70, String(calls));
+});
+
+// Each call keeps what it read until it writes. An answer built from data read before a write would differ from
+// what a fresh load shows.
+test('every answer matches what loading the page right after shows', () => {
+  const fresh = () => call('getData');
+  const same = (got, label) => assert.deepEqual(got, fresh(), label);
+  d = call('addItem', item(1, 777));
+  same(d, 'addItem');
+  const lines = [1, 2].map((k) => ({ w: 'R' + k, a: String(150 * k), tax: '8', ex: [false, true, false] }));
+  d = call('addReceipt', { date: '2026-12-02', p: 2, lines, taxes: {} });
+  same(d, 'addReceipt');
+  d = call('deleteItem', d.items[0].id);
+  same(d, 'deleteItem');
+  const t = d.result.transfers[0];
+  d = call('markPaid', d.version, shownOf(d), { ...t, date: '2026-12-05' });
+  same(d, 'markPaid');
+  d = payAll(d);
+  d = call('settle', d.version, shownOf(d));
+  same(d, 'settle');
+  d = call('saveSettings', { names: ['An', 'Bảo', 'Chi'] });
+  same(d, 'saveSettings');
+  d = call('addItem', item(1, 50));
+  same(d, 'addItem after a rename');
 });

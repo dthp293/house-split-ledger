@@ -686,13 +686,13 @@ test('a copied row edited above the original is never deleted in place of it', (
 test('a row copied while it is being deleted makes the delete refuse instead of removing both', () => {
   const d = app.addItem(item(0, 3000, undefined, 'Gạo'));
   const s = sheets['Khoản mua'];
-  const getRange = s.getRange.bind(s);
-  let once = true;
-  s.getRange = (r, c, nr, nc) => {
-    const range = getRange(r, c, nr, nc);
-    // Right after the app read the rows and found one copy, someone pastes a copy of the row.
-    if (once && r === 2 && c === 1 && nc === 8) {
-      once = false;
+  const getDataRange = s.getDataRange.bind(s);
+  let n = 0;
+  s.getDataRange = () => {
+    const range = getDataRange();
+    // The second read of the call is the one deleteItem checks for copies. Right after it found one row, someone
+    // pastes a copy, so only the scan just before deleting can see it.
+    if (++n === 2) {
       const values = range.getValues();
       s.rows.push(s.rows[1].slice());
       return { ...range, getValues: () => values };
@@ -1776,6 +1776,33 @@ test('a main sheet made again by the app is protected too', () => {
   delete sheets['Lịch sử chốt']; // nothing settled yet, so the app may make it again
   app.addItem(item(0, 100));
   assert.equal(sheets['Lịch sử chốt'].protections.length, 1);
+});
+
+test('a column inserted by hand while a write is running is caught before anything is written', () => {
+  app.addItem(item(0, 300));
+  const s = sheets['Khoản mua'];
+  const pending = ctx.pending_;
+  let once = true;
+  // pending_ runs right after the layout check at the start of the write.
+  ctx.pending_ = () => {
+    if (once) {
+      once = false;
+      s.rows.forEach((r, i) => r.splice(5, 0, i === 0 ? 'Ghi chú' : 'x'));
+    }
+    return pending();
+  };
+  const before = s.rows.length;
+  assert.throws(() => app.addItem(item(1, 90)), /Cột F–H/);
+  assert.equal(s.rows.length, before);
+});
+
+test('a sheet the app makes is protected at once, even if that call then fails', () => {
+  app.getData();
+  delete sheets['Cài đặt']; // nothing settled yet, so the app may make it again
+  const head = sheets['Khoản mua'].rows[0];
+  head[5] = 'Ghi chú';
+  assert.throws(() => app.addItem(item(0, 100)), /Cột F–H/);
+  assert.equal(sheets['Cài đặt'].protections.length, 1);
 });
 
 test('every call checks the sheet layout again, even right after a call that passed', () => {
