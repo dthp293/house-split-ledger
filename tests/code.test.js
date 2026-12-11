@@ -177,6 +177,7 @@ let ctx;
 let props;
 let fetches;
 let gemini;
+let sleeps;
 
 beforeEach(() => beforeEachReset());
 
@@ -201,7 +202,11 @@ function beforeEachReset() {
       GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' },
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
+    Utilities: {
+      getUuid: () => 'id-' + ++uid,
+      formatDate: () => '2026-12-05 10:00',
+      sleep: (ms) => sleeps.push(ms),
+    },
     HtmlService: {},
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }) },
     UrlFetchApp: {
@@ -214,6 +219,7 @@ function beforeEachReset() {
   };
   props = {};
   fetches = [];
+  sleeps = [];
   gemini = () => [500, ''];
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
@@ -1407,7 +1413,8 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
     [429, /hết lượt đọc ảnh miễn phí/],
     [402, /gói trả phí/],
     [403, /Kiểm tra GEMINI_API_KEY/],
-    [503, /Gemini đang lỗi \(mã 503\)/],
+    [503, /Gemini đang quá tải \(mã 503\), đã thử lại 3 lần/],
+    [502, /Gemini đang lỗi \(mã 502\)/],
   ];
   for (const [code, msg] of cases) {
     gemini = () => [code, '{"error":{"message":"secret detail"}}'];
@@ -1420,6 +1427,31 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
   }
   gemini = geminiSays({ lines: 'x' });
   assert.throws(() => app.readReceipt(photo), /không đọc được hoá đơn/);
+});
+
+test('when Gemini is overloaded the request is tried again after 1 and 3 seconds', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  // Busy twice, then an answer: the photo is read on the third try.
+  const answers = [() => [503, ''], () => [500, ''], geminiSays({ lines: [{ name: 'A', price: 100, taxRate: 8 }] })];
+  gemini = (...a) => answers.shift()(...a);
+  assert.equal(app.readReceipt(photo).lines.length, 1);
+  assert.equal(fetches.length, 3);
+  assert.deepEqual(sleeps, [1000, 3000]);
+  assert.equal(fetches[2].opt.payload, fetches[0].opt.payload); // the same request each time
+  // Still busy after three tries: give up with a clear message.
+  fetches = [];
+  sleeps = [];
+  gemini = () => [504, ''];
+  assert.throws(() => app.readReceipt(photo), /quá tải \(mã 504\), đã thử lại 3 lần/);
+  assert.equal(fetches.length, 3);
+  // Other errors are not tried again.
+  for (const code of [400, 402, 429]) {
+    fetches = [];
+    gemini = () => [code, ''];
+    assert.throws(() => app.readReceipt(photo));
+    assert.equal(fetches.length, 1, String(code));
+  }
 });
 
 test('reading a photo first reads the sheet, so people the sheet is not shared with cannot use the key', () => {

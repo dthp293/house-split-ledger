@@ -234,7 +234,10 @@ test('a receipt photo is shrunk, read without touching the data, and only fills 
   assert.doesNotMatch(script, /createObjectURL/);
   assert.match(script, /fr\.readAsDataURL\(file\)/);
   assert.doesNotMatch(script, /type: file\.type/);
-  assert.match(script, /'ảnh HEIC của iPhone'/);
+  // A HEIC photo is recognised from its first bytes even when it is named .PNG.
+  assert.match(script, /file\s*\.slice\(0, 12\)/);
+  assert.match(script, /\^ftyp\(heic\|heix\|hevc/);
+  assert.match(script, /'Đây là ảnh HEIC của iPhone/);
   // Read with call(), not run(): the answer is lines for the form, not new data, and nothing is saved.
   assert.match(script, /await call\('readReceipt', img\)/);
   assert.doesNotMatch(script, /run\('readReceipt'/);
