@@ -259,9 +259,7 @@ function askGemini_(url, request) {
     );
   }
   if (code === 500 || code === 503 || code === 504) {
-    throw new Error(
-      'Gemini đang quá tải (mã ' + code + '), đã thử lại 3 lần. Đợi vài phút rồi thử lại, hoặc nhập tay.',
-    );
+    throw new Error('Gemini đang quá tải (mã ' + code + '), đã thử 3 lần. Đợi vài phút rồi thử lại, hoặc nhập tay.');
   }
   if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
   return safeJson_(res.getContentText());
@@ -532,7 +530,10 @@ function receiptLines_(lines, taxes) {
     if (l.rate && rates.indexOf(l.rate) < 0) rates.push(l.rate);
   });
   Object.keys(taxes).forEach((k) => {
-    if (rates.indexOf(Number(k)) < 0) throw new Error('Có thuế ' + k + '% nhưng không có món nào chịu mức thuế đó.');
+    // Khoá phải viết đúng như số (ví dụ "8", không phải "08"), vì lúc tra dùng String(rate).
+    if (String(Number(k)) !== k || rates.indexOf(Number(k)) < 0) {
+      throw new Error('Có thuế ' + k + '% nhưng không có món nào chịu mức thuế đó.');
+    }
   });
   rates.forEach((rate) => {
     const idx = [];
@@ -540,7 +541,7 @@ function receiptLines_(lines, taxes) {
       if (l.rate === rate) idx.push(k);
     });
     const sum = idx.reduce((t, k) => t + lines[k].a, 0);
-    if (sum > MAX_RECEIPT_TOTAL) throw new Error('Tổng trước thuế của hoá đơn tối đa ¥10,000,000.');
+    if (sum > MAX_RECEIPT_TOTAL) throw new Error('Số tiền trước thuế tối đa ¥10,000,000 cho mỗi mức thuế.');
     // Mặc định: tổng × thuế, bỏ phần lẻ. Số in trên hoá đơn được lệch tối đa 1 yên mỗi món (cách làm tròn khác).
     const auto = Math.floor((sum * rate) / 100);
     let total = auto;
@@ -879,10 +880,22 @@ function appendItems_(st, date, p, lines) {
     const e = itemError_({ p: p, a: l.a }, l.ex.filter((x) => !x).length);
     if (e) throw new Error(e);
   });
-  lines.forEach((l) => {
-    s.appendRow([Utilities.getUuid(), "'" + date, txt_(l.w), p + 1, l.a, !l.ex[0], !l.ex[1], !l.ex[2]]);
-  });
-  checkboxes_(s.getLastRow() - lines.length + 1, lines.length);
+  // Ghi mọi món bằng một lệnh: nếu Google lỗi giữa chừng thì không món nào được ghi, nên bấm lưu lại không bị trùng.
+  const values = lines.map((l) => [
+    Utilities.getUuid(),
+    "'" + date,
+    txt_(l.w),
+    p + 1,
+    l.a,
+    !l.ex[0],
+    !l.ex[1],
+    !l.ex[2],
+  ]);
+  const row = s.getLastRow() + 1;
+  const missing = row + values.length - 1 - s.getMaxRows();
+  if (missing > 0) s.insertRowsAfter(s.getMaxRows(), missing);
+  s.getRange(row, 1, values.length, 8).setValues(values);
+  checkboxes_(row, values.length);
 }
 
 // Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
@@ -938,7 +951,7 @@ function names_() {
 // Tên 3 người từ ô B1–B3. Ô trống thì dùng "Người N". Tên gõ tay dài quá thì báo lỗi rõ ràng, thay vì để
 // việc tạo trang "Chi tiêu - <tên>" lỗi mãi ở mọi lần mở app.
 function cleanNames_(cells) {
-  return [0, 1, 2].map((i) => {
+  const names = [0, 1, 2].map((i) => {
     const n = String(cells[i] || 'Người ' + (i + 1));
     if (n.length > MAX_NAME) {
       throw new Error(
@@ -953,6 +966,7 @@ function cleanNames_(cells) {
     }
     return n;
   });
+  return names;
 }
 
 function useHeaders_(names) {
@@ -1016,14 +1030,16 @@ function pending_() {
   const v = sheet_(SHEET_SETTINGS).getRange(10, 2).getValue();
   if (v === '' || v == null) return null;
   const p = safeJson_(v);
-  if (!validPlan_(p)) {
-    throw new Error(
-      'Ô "' +
-        PENDING_LABEL +
-        '" ở trang Cài đặt bị hỏng. Đừng xoá ngay: khôi phục ô đó bằng Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) để app làm nốt lần chốt.',
-    );
-  }
+  if (!validPlan_(p)) throw planBroken_();
   return p;
+}
+
+function planBroken_() {
+  return new Error(
+    'Ô "' +
+      PENDING_LABEL +
+      '" ở trang Cài đặt bị hỏng. Đừng xoá ngay: khôi phục ô đó bằng Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) để app làm nốt lần chốt.',
+  );
 }
 
 // Kế hoạch chốt đúng như settle tạo ra. Ô này nằm trong sheet nên ai có quyền sửa cũng dán được nội dung
@@ -1069,8 +1085,22 @@ function validCarry_(c) {
 // Làm các bước của một lần chốt. Chạy lại nhiều lần vẫn cho cùng kết quả.
 function finishSettle_(p) {
   const hs = sheet_(SHEET_HISTORY);
+  // Kế hoạch đúng dạng vẫn có thể do ai đó dán tay. Chỉ làm theo khi nó khớp với dữ liệu: phiên bản là phiên bản
+  // hiện tại + 1 (chưa ghi tới bước đổi phiên bản) hoặc bằng phiên bản hiện tại (đã ghi, dừng trước khi xoá ô).
+  const version = readVersion_();
+  if (version !== p.version && version !== p.version - 1) throw planBroken_();
   // Tìm mã lần chốt trong cả cột H (không chỉ dòng cuối), phòng khi trang lịch sử bị sắp xếp hay thêm dòng.
-  if (!rows_(SHEET_HISTORY, 8).some((r) => String(r[7]) === p.id)) {
+  const done = rows_(SHEET_HISTORY, 8).find((r) => String(r[7]) === p.id);
+  if (done) {
+    // Dòng lịch sử đã có, tức là đang làm nốt: chỉ xoá các khoản ghi trong dòng đó và chỉ đặt phần lẻ ghi ở đó,
+    // để mọi thay đổi do kế hoạch gây ra đều có trong lịch sử. Chỉ xét các dòng còn trong sheet: dòng ai đó xoá tay
+    // trước khi ghi lịch sử thì không có trong lịch sử, và cũng không còn gì để xoá.
+    const saved = safeJson_(done[6]);
+    const ids = new Set(Array.isArray(saved) ? saved.map((it) => it && String(it.id)) : []);
+    const present = new Set(rows_(SHEET_ITEMS, 1).map((r) => String(r[0])));
+    const extra = p.ids.filter((id) => present.has(id) && !ids.has(id));
+    if (extra.length || String(done[5]) !== JSON.stringify(p.carry)) throw planBroken_();
+  } else {
     const ids = new Set(p.ids);
     const money = new Map((p.m || []).map((m, i) => [p.ids[i], m]));
     const items = read_()
@@ -1311,6 +1341,9 @@ function pack_(st) {
 }
 
 function withLock_(fn) {
+  // Mở sheet trước khi lấy khoá: người chỉ có URL mà không có quyền với sheet bị từ chối ở đây, nên không giữ được
+  // khoá ghi của cả nhà.
+  ss_().getSheetByName(SHEET_SETTINGS);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('Có người khác đang ghi. Thử lại sau vài giây.');
   try {
