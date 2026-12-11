@@ -173,6 +173,10 @@ class FakeSheet {
 let app;
 let sheets;
 let ctx;
+// Script Properties, the requests sent to Gemini, and the stand-in for Gemini's answer.
+let props;
+let fetches;
+let gemini;
 
 beforeEach(() => beforeEachReset());
 
@@ -199,12 +203,32 @@ function beforeEachReset() {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: { getUuid: () => 'id-' + ++uid, formatDate: () => '2026-12-05 10:00' },
     HtmlService: {},
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }) },
+    UrlFetchApp: {
+      fetch: (url, opt) => {
+        fetches.push({ url, opt });
+        const [code, body] = gemini(url, opt);
+        return { getResponseCode: () => code, getContentText: () => body };
+      },
+    },
   };
+  props = {};
+  fetches = [];
+  gemini = () => [500, ''];
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
   // google.script.run passes results to the page as JSON, so the tests do the same.
   app = {};
-  for (const name of ['getData', 'addItem', 'addReceipt', 'deleteItem', 'saveSettings', 'settle', 'markPaid']) {
+  for (const name of [
+    'getData',
+    'addItem',
+    'addReceipt',
+    'deleteItem',
+    'saveSettings',
+    'settle',
+    'markPaid',
+    'readReceipt',
+  ]) {
     app[name] = (...args) => JSON.parse(JSON.stringify(ctx[name](...args)));
   }
 }
@@ -1268,6 +1292,144 @@ test('a bad discount is refused, says which line, and writes nothing', () => {
   );
   assert.equal(app.getData().version, before.version);
   assert.equal(sheets['Khoản mua'].rows.length, 1);
+});
+
+// Gemini's answer: the receipt JSON as the text of the first candidate.
+const geminiSays =
+  (receipt, wrap = (t) => t) =>
+  () => [200, JSON.stringify({ candidates: [{ content: { parts: [{ text: wrap(JSON.stringify(receipt)) }] } }] })];
+const photo = { type: 'image/jpeg', data: 'aGVsbG8=' };
+
+test('a receipt photo is sent to Gemini with the key in a header and comes back as lines for the form', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'test-key';
+  gemini = geminiSays(
+    {
+      date: '2026-12-10',
+      pricesIncludeTax: false,
+      total: 1076,
+      lines: [
+        { name: '牛乳  1000ml', price: 298, discountPercent: 20, discountYen: 60, taxRate: 8 },
+        { name: 'たまご', price: 258, discountPercent: null, discountYen: null, taxRate: 8 },
+        { name: '洗剤', price: 438, taxRate: 10 },
+      ],
+      notes: ['クーポン -50'],
+    },
+    (t) => '```json\n' + t + '\n```',
+  );
+  const rowsOf = () => JSON.stringify(Object.values(sheets).map((x) => [x.name, x.rows]));
+  const before = rowsOf();
+  const r = app.readReceipt(photo);
+  assert.deepEqual(r, {
+    date: '2026-12-10',
+    total: 1076,
+    lines: [
+      { w: '牛乳 1000ml', a: '298', off: '20', offYen: '60', tax: '8' },
+      { w: 'たまご', a: '258', off: '', offYen: '', tax: '8' },
+      { w: '洗剤', a: '438', off: '', offYen: '', tax: '10' },
+    ],
+    warnings: ['クーポン -50'],
+  });
+  assert.equal(rowsOf(), before); // nothing is written until the receipt is saved
+  assert.equal(fetches.length, 1);
+  const { url, opt } = fetches[0];
+  assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+  assert.ok(!url.includes('test-key'));
+  assert.equal(opt.headers['x-goog-api-key'], 'test-key');
+  assert.equal(opt.muteHttpExceptions, true);
+  const body = JSON.parse(opt.payload);
+  assert.deepEqual(body.contents[0].parts[1], { inline_data: { mime_type: 'image/jpeg', data: 'aGVsbG8=' } });
+  assert.equal(body.generationConfig.responseMimeType, 'application/json');
+});
+
+test('what Gemini reads is checked: bad lines are left out with a warning, and an unknown tax rate cannot be saved as is', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  props.GEMINI_MODEL = 'gemini-3.1-flash-lite';
+  gemini = geminiSays({
+    date: '10/12',
+    pricesIncludeTax: false,
+    total: 'x',
+    lines: [
+      { name: 'A', price: 100.5, taxRate: 8 },
+      { name: '', price: 100, taxRate: 8 },
+      { name: 'B'.repeat(150), price: 200, discountYen: 200, taxRate: 10 },
+      { name: 'C', price: 300, taxRate: 5 },
+      { name: '<b>D</b>', price: 50, discountPercent: 150, taxRate: 10 },
+      null,
+    ],
+    notes: [' ', 7],
+  });
+  const r = app.readReceipt(photo);
+  assert.match(fetches[0].url, /models\/gemini-3\.1-flash-lite:generateContent$/);
+  assert.equal(r.date, '');
+  assert.equal(r.total, null);
+  assert.deepEqual(r.lines, [
+    { w: 'B'.repeat(100), a: '200', off: '', offYen: '', tax: '10' },
+    { w: 'C', a: '300', off: '', offYen: '', tax: '?' },
+    { w: '<b>D</b>', a: '50', off: '', offYen: '', tax: '10' },
+  ]);
+  assert.deepEqual(r.warnings, [
+    'Bỏ qua dòng 1 vì không đọc được tên hoặc giá.',
+    'Bỏ qua dòng 2 vì không đọc được tên hoặc giá.',
+    'Món "' + 'B'.repeat(100) + '": tiền giảm không nhỏ hơn giá, đã bỏ.',
+    'Món "C": không rõ mức thuế, hãy điền ô Thuế %.',
+    'Bỏ qua dòng 6 vì không đọc được tên hoặc giá.',
+  ]);
+  // Prices that already include tax get an empty tax rate, as when typed by hand.
+  gemini = geminiSays({ pricesIncludeTax: true, lines: [{ name: 'E', price: 108, taxRate: 8 }] });
+  assert.equal(app.readReceipt(photo).lines[0].tax, '0');
+});
+
+test('a long receipt fills only the first 30 lines and says so', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  const lines = Array.from({ length: 32 }, (_, k) => ({ name: 'M' + k, price: 10, taxRate: 8 }));
+  gemini = geminiSays({ lines });
+  const r = app.readReceipt(photo);
+  assert.equal(r.lines.length, 30);
+  assert.deepEqual(r.warnings, ['Hoá đơn dài hơn 30 món: chỉ điền 30 món đầu.']);
+});
+
+test('reading a photo is refused without a key, with a bad photo or model, and Gemini errors say what to do', () => {
+  app.getData();
+  assert.throws(() => app.readReceipt(photo), /Chưa cài khoá Gemini/);
+  props.GEMINI_API_KEY = 'k';
+  for (const bad of [null, 'x', { type: 'image/gif', data: 'aGVsbG8=' }, { type: 'image/jpeg', data: 'a b' }]) {
+    assert.throws(() => app.readReceipt(bad), /Ảnh không hợp lệ/, JSON.stringify(bad));
+  }
+  assert.throws(() => app.readReceipt({ type: 'image/png', data: 'A'.repeat(4 * 1024 * 1024 + 4) }), /Ảnh quá lớn/);
+  props.GEMINI_MODEL = '../other?x=1';
+  assert.throws(() => app.readReceipt(photo), /GEMINI_MODEL .* không hợp lệ/);
+  delete props.GEMINI_MODEL;
+  assert.equal(fetches.length, 0); // none of these reach Gemini
+  const cases = [
+    [429, /hết lượt đọc ảnh miễn phí/],
+    [402, /gói trả phí/],
+    [403, /Kiểm tra GEMINI_API_KEY/],
+    [503, /Gemini đang lỗi \(mã 503\)/],
+  ];
+  for (const [code, msg] of cases) {
+    gemini = () => [code, '{"error":{"message":"secret detail"}}'];
+    assert.throws(() => app.readReceipt(photo), msg, String(code));
+  }
+  // A blocked answer or one that isn't the receipt JSON.
+  for (const body of ['{"promptFeedback":{"blockReason":"SAFETY"}}', 'not json']) {
+    gemini = () => [200, body];
+    assert.throws(() => app.readReceipt(photo), /không đọc được hoá đơn/);
+  }
+  gemini = geminiSays({ lines: 'x' });
+  assert.throws(() => app.readReceipt(photo), /không đọc được hoá đơn/);
+});
+
+test('reading a photo first reads the sheet, so people the sheet is not shared with cannot use the key', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  sheets['Cài đặt'].getRange = () => {
+    throw new Error('You do not have permission to access the requested document.');
+  };
+  assert.throws(() => app.readReceipt(photo), /permission/);
+  assert.equal(fetches.length, 0);
 });
 
 test('over many random receipts the item taxes always add up to the receipt tax for each rate', () => {
