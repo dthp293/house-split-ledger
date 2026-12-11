@@ -3,10 +3,6 @@
   <head>
     <base target="_top" />
     <meta charset="utf-8" />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&display=swap"
-    />
     <style>
       :root {
         --bg: #f4f5f8;
@@ -19,7 +15,7 @@
         --accent-soft: #e8ecfa;
         --good: #1e7a4c;
         --bad: #b03a3a;
-        --font: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -887,6 +883,9 @@
 
       function render() {
         const R = D.result;
+        // Lỗi của từng dòng theo ID. Chỉ đọc khoá của chính đối tượng, để ID như "constructor" hay "toString"
+        // không lấy nhầm hàm có sẵn của mọi đối tượng và bị coi là dòng lỗi.
+        const errOf = (id) => (Object.hasOwn(R.errors, id) ? R.errors[id] : '');
         // form
         const sel = $('f-p'),
           keep = sel.value;
@@ -918,7 +917,7 @@
         D.items.forEach((it) => idCount.set(it.id, (idCount.get(it.id) || 0) + 1));
         const dup = (it) => idCount.get(it.id) > 1;
         // Tổng chi bỏ qua dòng lỗi, nên số khoản cũng vậy.
-        const okBuys = buys.filter((it) => !R.errors[it.id]).length;
+        const okBuys = buys.filter((it) => !errOf(it.id)).length;
         ['p-from', 'p-to', 'r-p'].forEach((id) => {
           const el = $(id),
             v = el.value;
@@ -938,7 +937,7 @@
                         `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}</span>`,
                     )
                     .join('');
-                  const err = R.errors[it.id];
+                  const err = errOf(it.id);
                   const del = dup(it)
                     ? ''
                     : pendingDelete === it.id
@@ -990,7 +989,7 @@
         $('paid-box').hidden = !pays.length;
         $('paid').innerHTML = pays
           .map((it) => {
-            const err = R.errors[it.id],
+            const err = errOf(it.id),
               to = it.ex.indexOf(false);
             const del = dup(it)
               ? ''
@@ -1005,7 +1004,7 @@
           .join('');
         // detail: mỗi người một danh sách mở/đóng, giữ trạng thái mở khi vẽ lại
         const openDetail = new Set([...$('detail').querySelectorAll('details[open]')].map((el) => el.dataset.i));
-        const okList = buys.filter((it) => !R.errors[it.id]);
+        const okList = buys.filter((it) => !errOf(it.id));
         $('detail').innerHTML = [0, 1, 2]
           .map((i) => {
             const share = new Map(R.detail[i].map((d) => [d.id, d]));
@@ -1031,7 +1030,7 @@
           ? D.history
               .map(
                 (h) =>
-                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n} khoản · tổng ${yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
+                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n === null ? '?' : h.n} khoản · tổng ${h.total === null ? '?' : yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
               )
               .join('') +
             // Chỉ 3 lần gần nhất; số lần là số do server đếm, không phải chữ từ sheet.
