@@ -172,14 +172,56 @@ test('the tax field accepts whole percentages and the page previews the amount r
   assert.equal(fns.taxOf(''), 0);
   assert.equal(fns.taxOf(' 8 '), 8);
   for (const v of ['8.5', '-1', '101', 'x']) assert.ok(Number.isNaN(fns.taxOf(v)), v);
-  assert.match(script, /yen\(a \+ Math\.floor\(\(a \* tax\) \/ 100\)\) \+ ' sau thuế'/);
-  assert.match(script, /run\('addItem', \[\{ date: \$\('f-date'\)\.value, w, p: \+\$\('f-p'\)\.value, a, tax, ex \}\]/);
+  assert.match(script, /yen\(net \+ Math\.floor\(\(net \* \(tax \|\| 0\)\) \/ 100\)\)/);
+  assert.match(script, /\[\{ date: \$\('f-date'\)\.value, w, p: \+\$\('f-p'\)\.value, a, off, offYen, tax, ex \}\]/);
 });
 
 test('a receipt sends every line with its tax rate and only the taxes edited to match the receipt', () => {
-  assert.match(script, /lines: lines\.map\(\(l\) => \(\{ w: l\.w, a: l\.a, tax: l\.rate, ex: l\.ex \}\)\)/);
+  assert.match(
+    script,
+    /lines: lines\.map\(\(l\) => \(\{ w: l\.w, a: l\.a, off: l\.off, offYen: l\.offYen, tax: l\.rate, ex: l\.ex \}\)\)/,
+  );
   assert.match(script, /if \(el\.dataset\.rate in rTaxEdited\) taxes\[el\.dataset\.rate\] = v;/);
   assert.match(script, /run\(\s*'addReceipt'/);
+});
+
+test('the discount amount is filled in from the percentage, rounded down, and a hand-edited one is kept', () => {
+  const fns = new Function(
+    script.match(/const money = \(v\) => \{[\s\S]*?\n {6}\};/)[0] +
+      script.match(/const taxOf = \(v\) => \{[\s\S]*?\n {6}\};/)[0] +
+      script.match(/const offYenOf = \(v\) => \{[\s\S]*?\n {6}\};/)[0] +
+      script.match(/function syncOff\([\s\S]*?\n {6}\}/)[0] +
+      script.match(/function offError\([\s\S]*?\n {6}\}/)[0] +
+      'return { offYenOf, syncOff, offError };',
+  )();
+  const el = (value) => {
+    const bad = new Set();
+    return { value, dataset: {}, classList: { toggle: (c, on) => (on ? bad.add(c) : bad.delete(c)) }, bad };
+  };
+  const a = el('299'),
+    pct = el('20'),
+    y = el('');
+  fns.syncOff(a, pct, y);
+  assert.equal(y.value, '59'); // 299 × 20% = 59.8
+  y.value = '60'; // the receipt rounds the other way
+  y.dataset.edited = '1';
+  fns.syncOff(a, pct, y);
+  assert.equal(y.value, '60');
+  assert.ok(!y.bad.size);
+  y.value = '299';
+  fns.syncOff(a, pct, y);
+  assert.ok(y.bad.has('bad')); // not less than the price
+  pct.value = '';
+  delete y.dataset.edited;
+  fns.syncOff(a, pct, y);
+  assert.equal(y.value, '');
+  assert.equal(fns.offYenOf(''), 0);
+  assert.equal(fns.offYenOf('¥1,000'), 1000);
+  assert.ok(Number.isNaN(fns.offYenOf('-5')));
+  assert.equal(fns.offError(300, 20, 60), '');
+  assert.match(fns.offError(300, NaN, 0), /giảm giá/);
+  assert.match(fns.offError(300, 0, NaN), /tiền giảm/);
+  assert.match(fns.offError(300, 0, 300), /nhỏ hơn giá/);
 });
 
 test('history shows the latest settles and says how many older ones are in the sheet', () => {

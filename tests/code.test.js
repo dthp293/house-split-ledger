@@ -1207,6 +1207,69 @@ test('a receipt with a bad line is refused as a whole and says which line', () =
   assert.equal(app.getData().items.length, 0);
 });
 
+test('a discount is taken off the price, rounded down, before tax, and noted in the name', () => {
+  const d = app.addItem({ ...item(0, 299, undefined, 'Sữa'), off: '20', tax: 8 });
+  // 299 × 20% = 59.8 → ¥59 off; (299 − 59) × 8% = 19.2 → ¥19 tax.
+  assert.deepEqual(
+    d.items.map((it) => [it.w, it.a]),
+    [['Sữa (¥299 − 20%: ¥59) (¥240 + 8%: ¥19)', 259]],
+  );
+  // The amount printed on the receipt replaces the computed one, even far from it.
+  const e = app.addItem({ ...item(0, 299, undefined, 'Kem'), off: 20, offYen: '60' });
+  assert.deepEqual([e.items[1].w, e.items[1].a], ['Kem (¥299 − 20%: ¥60)', 239]);
+  const f = app.addItem({ ...item(0, 500, undefined, 'Thịt'), offYen: 100 });
+  assert.deepEqual([f.items[2].w, f.items[2].a], ['Thịt (¥500 − ¥100)', 400]);
+  // No discount, or one that rounds to ¥0, leaves the item as it was.
+  const g = app.addItem({ ...item(0, 4, undefined, 'Kẹo'), off: '10', offYen: '' });
+  assert.deepEqual([g.items[3].w, g.items[3].a], ['Kẹo', 4]);
+});
+
+test('a receipt takes each discount off before taxing the rate total, so the tax still matches the receipt', () => {
+  const d = app.addReceipt({
+    date: '2026-12-07',
+    p: 1,
+    lines: [
+      { w: 'Thịt', a: 598, off: 30, tax: 8, ex: [false, false, false] }, // ¥179 off → ¥419
+      { w: 'Rau', a: 198, tax: 8, ex: [false, false, false] },
+      { w: 'Cá', a: 400, off: 20, offYen: 81, tax: 8, ex: [false, true, true] }, // printed ¥81 → ¥319
+    ],
+    taxes: { 8: 74 }, // (419 + 198 + 319) × 8% = 74.88 → ¥74
+  });
+  assert.deepEqual(
+    d.items.map((it) => it.w),
+    ['Thịt (¥598 − 30%: ¥179) (¥419 + 8%: ¥33)', 'Rau (¥198 + 8%: ¥16)', 'Cá (¥400 − 20%: ¥81) (¥319 + 8%: ¥25)'],
+  );
+  assert.equal(
+    d.items.reduce((t, it) => t + it.a, 0),
+    419 + 198 + 319 + 74,
+  );
+});
+
+test('a bad discount is refused, says which line, and writes nothing', () => {
+  const before = app.getData();
+  for (const off of ['8.5', '-1', '101', 'x', [20]]) {
+    assert.throws(() => app.addItem({ ...item(0, 100), off }), /Giảm giá phải là số nguyên/, String(off));
+  }
+  for (const offYen of ['-5', '1.5', 'x', -1, 2.5]) {
+    assert.throws(() => app.addItem({ ...item(0, 100), offYen }), /Tiền giảm phải là số yên/, String(offYen));
+  }
+  assert.throws(() => app.addItem({ ...item(0, 100), off: 100 }), /Tiền giảm phải nhỏ hơn giá món \(¥100\)/);
+  assert.throws(() => app.addItem({ ...item(0, 100), offYen: '100' }), /nhỏ hơn giá món/);
+  assert.throws(
+    () =>
+      app.addReceipt({
+        p: 0,
+        lines: [
+          { w: 'A', a: 100, ex: [false, false, false] },
+          { w: 'B', a: 50, offYen: 60, ex: [false, false, false] },
+        ],
+      }),
+    /^Error: Món 2: Tiền giảm phải nhỏ hơn giá món/,
+  );
+  assert.equal(app.getData().version, before.version);
+  assert.equal(sheets['Khoản mua'].rows.length, 1);
+});
+
 test('over many random receipts the item taxes always add up to the receipt tax for each rate', () => {
   let seed = 7;
   const rnd = (n) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
