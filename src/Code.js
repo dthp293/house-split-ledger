@@ -102,6 +102,7 @@ function doGet() {
 /* ---------- Hàm gọi từ giao diện ---------- */
 
 function getData() {
+  begin_();
   setup_();
   // Một lần chốt trước bị dừng giữa chừng, hoặc sheet còn cột kiểu cũ: xử lý xong rồi mới trả dữ liệu.
   if (pending_() || needsMigration_() || personSheetsMissing_()) return withLock_(() => pack_(read_()));
@@ -160,6 +161,7 @@ function addReceipt(input) {
 // image: { data: base64 không có tiền tố "data:", type: 'image/jpeg' | 'image/png' | 'image/webp' }.
 function readReceipt(image) {
   // Web app mở cho mọi người có URL: đọc sheet trước, để chỉ người được chia sẻ sheet mới dùng được khoá Gemini.
+  begin_();
   names_();
   if (
     !image ||
@@ -423,8 +425,14 @@ function saveSettings(input) {
     sheet_(SHEET_ITEMS)
       .getRange(1, 6, 1, 3)
       .setValues([useHeaders_(names)]);
-    renamePersonSheets_(st.names, names);
-    writePersonSheets_();
+    // Tên xuất hiện khắp các trang chi tiêu, nên chỉ dựng lại khi tên thật sự đổi (mỗi lần chốt cũ là một nhóm dòng,
+    // tốn một lệnh gọi Google cho mỗi nhóm). Trang bị mất thì withLock_ đã tạo lại.
+    if (names.some((n, i) => n !== st.names[i])) {
+      renamePersonSheets_(st.names, names);
+      writePersonSheets_();
+    }
+    // Bảo vệ được đặt khi tạo trang; lưu cài đặt thì kiểm tra lại cả 6 trang, phòng khi ai đó đã gỡ bảo vệ.
+    protectSheets_();
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -714,20 +722,37 @@ function itemError_(it, n) {
 
 /* ---------- Đọc / ghi sheet ---------- */
 
+// Mỗi lệnh gọi Google Sheets là một lần hỏi qua mạng. Trong một lần trang gọi server, bảng tính, ba trang chính
+// và việc kiểm tra cấu trúc chỉ làm một lần. Mỗi hàm gọi từ trang bắt đầu bằng begin_(), nên lần gọi sau luôn đọc
+// lại từ đầu. Trang "Chi tiêu - …" không giữ lại, vì app có thể đổi tên chúng.
+const CORE_SHEETS = [SHEET_ITEMS, SHEET_SETTINGS, SHEET_HISTORY];
+let call_ = null;
+function begin_() {
+  call_ = { ss: null, sheets: Object.create(null), setup: false };
+  return call_;
+}
 function ss_() {
-  return SpreadsheetApp.getActiveSpreadsheet();
+  const c = call_ || begin_();
+  return c.ss || (c.ss = SpreadsheetApp.getActiveSpreadsheet());
 }
 
 function sheet_(name) {
-  return ss_().getSheetByName(name);
+  const c = call_ || begin_();
+  if (c.sheets[name]) return c.sheets[name];
+  const s = ss_().getSheetByName(name);
+  if (s && CORE_SHEETS.indexOf(name) >= 0) c.sheets[name] = s;
+  return s;
 }
 
 function setup_() {
+  const c = call_ || begin_();
+  if (c.setup) return;
   const ss = ss_();
+  let created = false;
   // Đã chốt sổ mà mất trang "Cài đặt" hay "Khoản mua" (thường là bị đổi tên): đừng tạo trang mới, vì sẽ mất
   // phần lẻ hoặc các khoản chưa chốt.
-  const hist0 = ss.getSheetByName(SHEET_HISTORY);
-  if (hist0 && hist0.getLastRow() > 1 && (!ss.getSheetByName(SHEET_SETTINGS) || !ss.getSheetByName(SHEET_ITEMS))) {
+  const hist0 = sheet_(SHEET_HISTORY);
+  if (hist0 && hist0.getLastRow() > 1 && (!sheet_(SHEET_SETTINGS) || !sheet_(SHEET_ITEMS))) {
     throw new Error(
       'Không thấy trang "' +
         SHEET_SETTINGS +
@@ -736,9 +761,10 @@ function setup_() {
         '" trong khi đã có lịch sử chốt. Nếu vừa đổi tên trang, hãy đặt lại đúng tên.',
     );
   }
-  const settings = ss.getSheetByName(SHEET_SETTINGS);
+  const settings = sheet_(SHEET_SETTINGS);
   if (!settings) {
     const s = ss.insertSheet(SHEET_SETTINGS);
+    created = true;
     const values = [['Tôi'], ['Bạn A'], ['Bạn B'], [1], [0], [0], [0], [0]];
     s.getRange(1, 1, 10, 2).setValues(
       SETTINGS_LABELS.map((l, i) => [l, values[i][0]]).concat([
@@ -750,18 +776,25 @@ function setup_() {
       ]),
     );
   } else {
-    checkHeaders_(settings, SETTINGS_LABELS, true);
-    if (settings.getRange(10, 1).getValue() === '') settings.getRange(10, 1).setValue(PENDING_LABEL);
+    // Cột A1:A10 đọc một lần: nhãn các dòng và nhãn của lần chốt đang ghi.
+    const labels = settings
+      .getRange(1, 1, 10, 1)
+      .getValues()
+      .map((r) => r[0]);
+    checkHeaders_(settings, SETTINGS_LABELS, labels);
+    if (labels[9] === '') settings.getRange(10, 1).setValue(PENDING_LABEL);
   }
-  const items = ss.getSheetByName(SHEET_ITEMS);
+  const items = sheet_(SHEET_ITEMS);
   if (!items) {
     const s = ss.insertSheet(SHEET_ITEMS);
+    created = true;
     s.getRange(1, 1, 1, ITEM_HEADERS.length + 3).setValues([ITEM_HEADERS.concat(useHeaders_(names_()))]);
     s.setFrozenRows(1);
   } else {
-    checkHeaders_(items, ITEM_HEADERS, false);
+    const head = items.getRange(1, 1, 1, 9).getValues()[0];
+    checkHeaders_(items, ITEM_HEADERS, head);
     // Cột F–H là ô "dùng" của người 1–3. Chèn hay xoá một cột sẽ đẩy chúng lệch đi và chia tiền sai: báo lỗi.
-    const use = items.getRange(1, 6, 1, 4).getValues()[0].map(String);
+    const use = head.slice(5, 9).map(String);
     if (!use.slice(0, 3).every((h) => / dùng$/.test(h)) || / dùng$/.test(use[3])) {
       throw new Error(
         'Cột F–H của trang "' +
@@ -770,26 +803,25 @@ function setup_() {
       );
     }
   }
-  const history = ss.getSheetByName(SHEET_HISTORY);
+  const history = sheet_(SHEET_HISTORY);
   if (!history) {
     const s = ss.insertSheet(SHEET_HISTORY);
+    created = true;
     s.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
     s.setFrozenRows(1);
   } else {
     // Sheet tạo trước khi có cột "Mã lần chốt" chỉ có 7 cột: thêm tiêu đề cột 8.
-    checkHeaders_(history, HISTORY_HEADERS.slice(0, 7), false);
-    if (history.getRange(1, 8).getValue() === '') history.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
+    const head = history.getRange(1, 1, 1, 8).getValues()[0];
+    checkHeaders_(history, HISTORY_HEADERS.slice(0, 7), head);
+    if (head[7] === '') history.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
   }
+  c.setup = true;
+  // Trang mới tạo thì đặt bảo vệ ngay; các lần ghi sau không phải kiểm tra lại.
+  if (created) protectSheets_();
 }
 
 // Trang trùng tên nhưng khác cấu trúc (ví dụ bảng tính cũ) thì báo lỗi, không đọc sai.
-function checkHeaders_(sheet, expected, vertical) {
-  const got = vertical
-    ? sheet
-        .getRange(1, 1, expected.length, 1)
-        .getValues()
-        .map((r) => r[0])
-    : sheet.getRange(1, 1, 1, expected.length).getValues()[0];
+function checkHeaders_(sheet, expected, got) {
   if (expected.some((h, i) => String(got[i]) !== h)) {
     throw new Error(
       'Trang "' +
@@ -919,11 +951,21 @@ function deleteRowsById_(ids, single) {
     if (!hits.length) return removed;
     if (single && hits.length > 1) throw new Error(DUP_ID_MESSAGE);
     keepSpareRows_(s, hits.length);
+    // Các dòng liền nhau xoá bằng một lệnh (thường là cả sổ), từ dưới lên để số dòng phía trên không đổi.
+    const blocks = [];
+    hits.forEach((row) => {
+      const last = blocks[blocks.length - 1];
+      if (last && last.start + last.n === row) last.n++;
+      else blocks.push({ start: row, n: 1 });
+    });
     let shifted = false;
-    for (let k = hits.length - 1; k >= 0 && !shifted; k--) {
-      if (set.has(String(s.getRange(hits[k], 1).getValue()))) {
-        s.deleteRow(hits[k]);
-        removed++;
+    for (let k = blocks.length - 1; k >= 0 && !shifted; k--) {
+      const b = blocks[k];
+      // Đọc lại ID ngay trước khi xoá: có người chèn hay xoá dòng trong sheet thì dò lại từ đầu.
+      const ids = s.getRange(b.start, 1, b.n, 1).getValues();
+      if (ids.every((r) => set.has(String(r[0])))) {
+        s.deleteRows(b.start, b.n);
+        removed += b.n;
       } else {
         shifted = true;
       }
@@ -1272,9 +1314,14 @@ function writePersonSheets_(newId) {
   const names = names_();
   const history = personHistory_();
   const k = newId ? history.findIndex((h) => h.id === newId) : -1;
+  let created = false;
   names.forEach((name, i) => {
     const title = personSheetName_(name);
-    const s = ss.getSheetByName(title) || ss.insertSheet(title);
+    let s = ss.getSheetByName(title);
+    if (!s) {
+      s = ss.insertSheet(title);
+      created = true;
+    }
     if (!isOwnPersonSheet_(s)) return;
     if (newId && String(s.getRange(1, 1).getValue()) !== '') {
       const top = String(s.getRange(3, 7).getValue());
@@ -1287,6 +1334,7 @@ function writePersonSheets_(newId) {
     }
     rebuildPersonSheet_(s, personRows_(i, names, history));
   });
+  if (created) protectSheets_();
 }
 
 // Các dòng của "Lịch sử chốt", bỏ dòng trống (ví dụ do ai đó xoá nội dung dòng bằng tay).
@@ -1352,7 +1400,8 @@ function pack_(st) {
 function withLock_(fn) {
   // Mở sheet trước khi lấy khoá: người chỉ có URL mà không có quyền với sheet bị từ chối ở đây, nên không giữ được
   // khoá ghi của cả nhà.
-  ss_().getSheetByName(SHEET_SETTINGS);
+  begin_();
+  sheet_(SHEET_SETTINGS);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('Có người khác đang ghi. Thử lại sau vài giây.');
   try {
@@ -1361,7 +1410,6 @@ function withLock_(fn) {
     if (p) finishSettle_(p);
     if (needsMigration_()) migrateUseColumns_();
     if (personSheetsMissing_()) writePersonSheets_();
-    protectSheets_();
     return fn();
   } finally {
     lock.releaseLock();
