@@ -76,7 +76,7 @@ App chỉ gửi ảnh tới Gemini khi có người bấm nút, đã vẽ lại 
 
 ## Cách dùng
 
-Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp. App đặt bảo vệ kiểu chỉ cảnh báo cho từng trang của app, nên ai sửa tay sẽ được hỏi lại trước. Không khoá hẳn được: app chạy với quyền của người đang dùng, nên ai dùng app cũng phải có quyền sửa. Trang đã có bảo vệ sẵn thì giữ nguyên. Bảo vệ được đặt khi app tạo trang; nếu ai đó gỡ đi, lưu cài đặt sẽ đặt lại.
+Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp. App đặt bảo vệ kiểu chỉ cảnh báo cho từng trang của app, nên ai sửa tay sẽ được hỏi lại trước. Không khoá hẳn được: app chạy với quyền của người đang dùng, nên ai dùng app cũng phải có quyền sửa. Trang đã có bảo vệ sẵn thì giữ nguyên. Bảo vệ được đặt ngay khi app tạo trang; nếu ai đó gỡ đi, lưu cài đặt sẽ đặt lại. Nếu cập nhật từ phiên bản chưa bảo vệ trang, hãy lưu cài đặt một lần để các trang có sẵn cũng được bảo vệ.
 
 Các ô có dấu **\*** là bắt buộc; trang báo còn thiếu gì và viền đỏ ô chưa điền.
 
