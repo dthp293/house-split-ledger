@@ -102,12 +102,12 @@ Phần lớn các điểm dưới đây chỉ liên quan khi có người sửa 
 - Không sửa tay phần lẻ, phiên bản dữ liệu hay ô lần chốt đang ghi trong trang "Cài đặt" khi app đang được dùng.
 - Thêm khoản mua qua app. Dòng gõ tay vào trang "Khoản mua" không có ID, nên app sẽ cảnh báo và không cho chốt cho đến khi xoá dòng đó.
 - Ghi lần chuyển cũng qua app. Dòng `pay:` bị sửa tay đến mức không khớp với ID sẽ báo lỗi và chặn chốt sổ cho đến khi xoá.
-- Dòng bị chép có cùng ID với dòng gốc nên cả hai cùng báo lỗi. App không biết dòng nào là thật nên không xoá dòng nào: hãy xoá dòng thừa ngay trong trang "Khoản mua".
+- Dòng bị chép có cùng ID với dòng gốc nên cả hai cùng báo lỗi. App không biết dòng nào là thật nên không xoá dòng nào, kể cả khi dòng được chép đúng lúc app đang xoá: hãy xoá dòng thừa ngay trong trang "Khoản mua".
 - Không chèn, xoá hay di chuyển cột trong trang "Khoản mua", và không đổi tên 3 trang. Cột F–H phải luôn là 3 cột "… dùng"; nếu cột bị lệch, hoặc mất một trang sau khi đã chốt, app dừng và báo lỗi thay vì chia sai.
-- Tên 3 người phải khác nhau.
+- Tên 3 người phải khác nhau và dài tối đa 30 ký tự. Tên dài hơn gõ tay vào trang "Cài đặt" làm app dừng và báo lỗi cho tới khi sửa ô đó cho ngắn lại.
 - Ô người trả và ô số tiền phải là số. Ô bị sửa thành chữ, ngày tháng hay giá trị ô đánh dấu sẽ báo lỗi ở dòng đó.
 - Phải ghi đủ mọi lần chuyển mới chốt được, nên kỳ chỉ đóng khi mọi người đã chuyển xong. Mỗi kỳ chứa được khoảng 300 khoản mua; quá mức đó app sẽ yêu cầu ghi các lần chuyển và chốt sổ trước khi thêm khoản mới.
-- Không sửa các trang "Chi tiêu - <tên>"; app sẽ ghi đè. Trang trùng tên do bạn tự tạo (ô A1 không bắt đầu bằng "Chi tiêu của") thì app bỏ qua, không cập nhật. Tên sửa tay trong trang "Cài đặt" sẽ có trang chi tiêu mới, trang cũ vẫn còn cho tới khi bạn xoá.
+- Không sửa các trang "Chi tiêu - <tên>"; app sẽ ghi đè. Trang trùng tên do bạn tự tạo (có nội dung và ô A1 không bắt đầu bằng "Chi tiêu của") thì app bỏ qua, không cập nhật, và trang web hiện cảnh báo nêu tên trang đó. Tên sửa tay trong trang "Cài đặt" sẽ có trang chi tiêu mới, trang cũ vẫn còn cho tới khi bạn xoá.
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Các lần chuyển đã ghi nằm cùng danh sách với cùng các trường: `id` bắt đầu bằng `pay:`, `p` là người chuyển, `a` là số tiền, người nhận là người duy nhất có giá trị `false` trong `ex`. Khi cộng chi tiêu thì bỏ các dòng này ra. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
 - Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
 
