@@ -245,6 +245,17 @@
         font-size: 12px;
         color: var(--muted);
       }
+      .receipt .r-photo {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 4px 0;
+      }
+      .receipt #r-warn {
+        margin: 4px 0;
+        padding-left: 1.2rem;
+      }
       .receipt .r-tax {
         display: flex;
         gap: 8px;
@@ -669,6 +680,14 @@
                   <select id="r-p" required></select
                 ></label>
               </div>
+              <div class="r-photo">
+                <button type="button" id="r-photo-btn">Đọc ảnh hoá đơn…</button
+                ><input type="file" id="r-photo" accept="image/*" hidden /><span id="r-photo-msg" class="note"
+                  >Điền sẵn các món từ ảnh để bạn kiểm tra. Ảnh được gửi tới Gemini (Google) để đọc và không được lưu
+                  lại.</span
+                >
+              </div>
+              <ul id="r-warn" class="err" hidden></ul>
               <div class="r-line r-head" aria-hidden="true">
                 <span>Món</span><span>Giá trước thuế ¥</span><span>Giảm %</span><span>Tiền giảm ¥</span
                 ><span>Thuế %</span><span>Ai dùng</span><span></span>
@@ -677,6 +696,7 @@
               <div class="actions"><button type="button" id="r-add">+ Thêm món</button></div>
               <div id="r-taxes"></div>
               <div id="r-total" class="num"></div>
+              <div id="r-check" class="note"></div>
               <div class="actions">
                 <button type="submit" class="primary" id="r-submit">Lưu hoá đơn</button
                 ><button type="button" id="r-cancel">Huỷ</button><span id="r-msg" class="err"></span>
@@ -1223,6 +1243,8 @@
           .join('');
         rTotal();
       }
+      // Số 合計 in trên hoá đơn khi điền từ ảnh, để so với tổng tính ra; null khi nhập tay.
+      let rPrinted = null;
       function rTotal() {
         let pre = 0,
           tax = 0;
@@ -1238,11 +1260,26 @@
         $('r-total').textContent = pre
           ? 'Tổng hoá đơn: ' + yen(pre + tax) + ' (trước thuế ' + yen(pre) + ', thuế ' + yen(tax) + ')'
           : '';
+        const diff = pre + tax - rPrinted;
+        $('r-check').textContent =
+          rPrinted === null || !pre
+            ? ''
+            : diff === 0
+              ? 'Khớp với 合計 in trên hoá đơn (' + yen(rPrinted) + ').'
+              : 'Lệch ' +
+                yen(Math.abs(diff)) +
+                ' so với 合計 in trên hoá đơn (' +
+                yen(rPrinted) +
+                '): kiểm tra lại các món.';
+        $('r-check').className = rPrinted !== null && pre && diff !== 0 ? 'err' : 'note';
       }
       function rReset() {
         rTaxEdited = {};
+        rPrinted = null;
         $('r-lines').innerHTML = '';
         $('r-msg').textContent = '';
+        $('r-photo-msg').className = 'note';
+        rShowWarnings([]);
         $('receipt-form').classList.remove('tried');
         rAddLine();
       }
@@ -1254,6 +1291,88 @@
         $('receipt-form').hidden = false;
         $('r-lines').querySelector('.r-w').focus();
       };
+      /* ---------- Đọc ảnh hoá đơn ---------- */
+      // Cảnh báo từ server và từ Gemini là chữ ngoài: chỉ đặt bằng textContent, không ghép vào HTML.
+      function rShowWarnings(list) {
+        $('r-warn').replaceChildren(
+          ...list.map((w) => {
+            const li = document.createElement('li');
+            li.textContent = w;
+            return li;
+          }),
+        );
+        $('r-warn').hidden = !list.length;
+      }
+      // Thu nhỏ ảnh (cạnh dài tối đa 2000 px, JPEG) trước khi gửi, để nhanh và nằm trong giới hạn của server.
+      async function shrinkPhoto(file) {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.naturalWidth * k);
+          c.height = Math.round(img.naturalHeight * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          const d = c.toDataURL('image/jpeg', 0.85);
+          return { type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) };
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+      // Điền các món đọc được vào form, thay cho các dòng đang có. Người dùng vẫn phải kiểm tra rồi bấm lưu.
+      function rFill(r) {
+        rTaxEdited = {};
+        $('r-lines').innerHTML = '';
+        r.lines.forEach((l) => {
+          const row = rAddLine();
+          row.querySelector('.r-w').value = l.w;
+          row.querySelector('.r-a').value = l.a;
+          row.querySelector('.r-o').value = l.off;
+          const oy = row.querySelector('.r-oy');
+          if (l.offYen) {
+            oy.value = l.offYen;
+            oy.dataset.edited = '1';
+          }
+          syncOff(row.querySelector('.r-a'), row.querySelector('.r-o'), oy);
+          const t = row.querySelector('.r-t');
+          t.value = l.tax;
+          t.classList.toggle('bad', Number.isNaN(taxOf(t.value)));
+        });
+        if (!r.lines.length) rAddLine();
+        if (r.date) $('r-date').value = r.date;
+        rPrinted = r.total;
+        rShowWarnings(r.warnings);
+        rUpdate();
+      }
+      $('r-photo-btn').onclick = () => $('r-photo').click();
+      $('r-photo').addEventListener('change', async () => {
+        const file = $('r-photo').files[0];
+        $('r-photo').value = ''; // chọn lại cùng ảnh vẫn đọc lại được
+        if (!file) return;
+        $('r-photo-btn').disabled = true;
+        $('r-photo-msg').className = 'note';
+        $('r-photo-msg').textContent = 'Đang đọc ảnh, mất vài giây…';
+        $('r-msg').textContent = '';
+        try {
+          let img;
+          try {
+            img = await shrinkPhoto(file);
+          } catch {
+            throw new Error('Không mở được ảnh này. Chọn ảnh JPEG hoặc PNG.');
+          }
+          const r = await call('readReceipt', img);
+          rFill(r);
+          $('r-photo-msg').textContent =
+            'Đã điền ' + r.lines.length + ' món từ ảnh. Kiểm tra từng món, chọn người dùng rồi mới bấm lưu.';
+        } catch (e) {
+          $('r-photo-msg').className = 'err';
+          $('r-photo-msg').textContent = msgOf(e);
+        } finally {
+          $('r-photo-btn').disabled = false;
+        }
+      });
       $('r-cancel').onclick = () => {
         $('receipt-form').hidden = true;
       };
