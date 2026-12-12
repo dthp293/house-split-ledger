@@ -497,6 +497,8 @@ function settle(expectedVersion, shown) {
     }
     // Ghi kế hoạch chốt vào một ô trước khi đổi bất cứ gì. Nếu Google dừng script giữa chừng,
     // lần gọi sau đọc ô này và làm nốt các bước còn lại, nên không bao giờ tính trùng hay mất khoản.
+    // Kiểm tra cột G–H của "Lịch sử chốt" trước khi ghi kế hoạch: sai cấu trúc thì từ chối khi chưa đổi gì.
+    historyRows_();
     sheet_(SHEET_SETTINGS).getRange(10, 2).setValue(txt_(pendingText));
     dirty_();
     finishSettle_(p);
@@ -798,10 +800,8 @@ function setup_() {
     s.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
     s.setFrozenRows(1);
     dirty_();
-  } else if (checkHistoryLayout_(history)[7] === '') {
-    // Sheet tạo trước khi có cột "Mã lần chốt" chỉ có 7 cột: thêm tiêu đề cột 8.
-    history.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
-    dirty_();
+  } else {
+    checkHistoryLayout_(history);
   }
   c.setup = true;
 }
@@ -836,10 +836,21 @@ function checkItemsLayout_(s) {
   return head;
 }
 
+// Cột A–F mỗi lần gọi; cột G khi đọc cả A–H (historyRows_).
 function checkHistoryLayout_(s) {
-  const head = vals_(SHEET_HISTORY)[0];
-  checkHeaders_(s, HISTORY_HEADERS.slice(0, 7), head);
-  return head;
+  checkHeaders_(s, HISTORY_HEADERS.slice(0, 6), vals_(SHEET_HISTORY)[0]);
+}
+// Cả cột A–H của "Lịch sử chốt" (chốt sổ, dựng lại trang chi tiêu). Sheet tạo trước khi có cột "Mã lần chốt" chỉ có
+// 7 cột: thêm tiêu đề cột 8.
+function historyRows_() {
+  const s = sheet_(SHEET_HISTORY);
+  const v = vals_(HISTORY_FULL);
+  checkHeaders_(s, HISTORY_HEADERS.slice(0, 7), v[0]);
+  if (v[0][7] === '') {
+    s.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
+    dirty_();
+  }
+  return v.slice(1);
 }
 
 // Tạo trang và đặt bảo vệ ngay, trước khi ghi gì vào: lần gọi có dừng giữa chừng thì trang vẫn đã được bảo vệ.
@@ -936,6 +947,7 @@ function read_(reuse) {
 }
 
 function rows_(name, cols) {
+  if (name === SHEET_HISTORY && cols > 6) return historyRows_().map((r) => r.slice(0, cols));
   return vals_(name)
     .slice(1)
     .map((r) => r.slice(0, cols));
@@ -944,20 +956,22 @@ function rows_(name, cols) {
 // Mỗi lệnh gọi Google Sheets là một lượt đi về mạng (khoảng 0,1 giây), nên mỗi lần gọi chỉ đọc mỗi trang chính một
 // lần: "Cài đặt" A1:B10, cả trang "Khoản mua" và cả trang "Lịch sử chốt". Mọi chỗ ghi vào sheet đều gọi dirty_()
 // ngay sau đó, để lần đọc sau lấy dữ liệu mới.
-const VALUE_WIDTH = { [SHEET_SETTINGS]: 2, [SHEET_ITEMS]: 9, [SHEET_HISTORY]: 8 };
-function vals_(name) {
+// Số cột cố định, để một ô ghi chú ở xa bên phải không làm mỗi lần đọc rộng ra. "Lịch sử chốt" bình thường chỉ đọc
+// A–F; cột G (danh sách món của mỗi lần chốt, tới 49.000 ký tự một ô) và H chỉ đọc khi chốt sổ hay dựng lại trang
+// chi tiêu (HISTORY_FULL), để lượng đọc mỗi lần không tăng theo số lần chốt.
+const HISTORY_FULL = SHEET_HISTORY + ' A–H';
+const VALUE_RANGE = { [SHEET_ITEMS]: 'A1:I', [SHEET_HISTORY]: 'A1:F', [HISTORY_FULL]: 'A1:H' };
+function vals_(key) {
   const c = call_ || begin_();
-  if (c.vals[name]) return c.vals[name];
-  const s = sheet_(name);
-  const w = VALUE_WIDTH[name];
-  const v =
-    name === SHEET_SETTINGS
-      ? s.getRange(1, 1, 10, 2).getValues()
-      : s
-          .getDataRange()
-          .getValues()
-          .map((r) => (r.length >= w ? r : r.concat(new Array(w - r.length).fill(''))));
-  return (c.vals[name] = v);
+  if (c.vals[key]) return c.vals[key];
+  if (key === SHEET_SETTINGS) return (c.vals[key] = sheet_(key).getRange(1, 1, 10, 2).getValues());
+  const v = sheet_(key === HISTORY_FULL ? SHEET_HISTORY : key)
+    .getRange(VALUE_RANGE[key])
+    .getValues();
+  // Đọc tới cuối lưới: bỏ các dòng trống ở cuối (giữ ít nhất dòng tiêu đề), như getLastRow.
+  let n = v.length;
+  while (n > 1 && v[n - 1].every((x) => x === '')) n--;
+  return (c.vals[key] = v.slice(0, n));
 }
 // people: các trang chi tiêu cũng vừa đổi (tạo, đổi tên, dựng lại), nên phải xem lại chúng.
 function dirty_(people) {
@@ -1395,7 +1409,8 @@ function writePersonSheets_(newId) {
   const k = newId ? history.findIndex((h) => h.id === newId) : -1;
   names.forEach((name, i) => {
     const title = personSheetName_(name);
-    const s = ss.getSheetByName(title) || newSheet_(ss, title);
+    const found = ss.getSheetByName(title);
+    const s = found || newSheet_(ss, title);
     if (!isOwnPersonSheet_(s)) return;
     if (newId && String(s.getRange(1, 1).getValue()) !== '') {
       const top = String(s.getRange(3, 7).getValue());
@@ -1406,6 +1421,8 @@ function writePersonSheets_(newId) {
         return;
       }
     }
+    // Trang trống có sẵn (ai đó tự tạo, hoặc lần dựng trước dừng giữa chừng) chưa chắc đã có bảo vệ: đặt khi dựng lại.
+    if (found && !found.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) protect_(found);
     rebuildPersonSheet_(s, personRows_(i, names, history));
   });
   dirty_(true);
