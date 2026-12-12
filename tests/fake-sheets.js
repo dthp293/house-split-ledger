@@ -51,6 +51,14 @@ class FakeSheet {
     return this.rows.length;
   }
   getRange(r, c, nr = 1, nc = 1) {
+    // A1 notation, also open-ended like "A1:I" (to the last row of the grid).
+    if (typeof r === 'string') {
+      const m = /^([A-Z])(\d+):([A-Z])(\d*)$/.exec(r);
+      assert.ok(m, 'unsupported A1 range ' + r);
+      const col = (x) => x.charCodeAt(0) - 64;
+      const top = Number(m[2]);
+      return this.getRange(top, col(m[1]), (m[4] ? Number(m[4]) : this.maxRows) - top + 1, col(m[3]) - col(m[1]) + 1);
+    }
     const rows = this.rows;
     const sheet = this;
     return {
@@ -117,7 +125,10 @@ class FakeSheet {
     this.boldRows = new Set();
   }
   deleteRows(start, n) {
-    assert.ok(start >= 1 && start + n - 1 <= this.maxRows && n < this.maxRows - this.frozen);
+    if (this.failDeleteAfter-- <= 0) throw new Error('Exceeded maximum execution time');
+    // Like Sheets: the grid shrinks, and every non-frozen row cannot be deleted at once.
+    if (n >= this.maxRows - this.frozen) throw new Error('It is not possible to delete all non-frozen rows.');
+    assert.ok(start >= 1 && start + n - 1 <= this.maxRows);
     this.rows.splice(start - 1, n);
     this.maxRows -= n;
     this.groups = this.groups.filter((g) => g.start + g.n - 1 < start);

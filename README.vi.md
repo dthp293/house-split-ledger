@@ -76,7 +76,7 @@ App chỉ gửi ảnh tới Gemini khi có người bấm nút, đã vẽ lại 
 
 ## Cách dùng
 
-Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp. App đặt bảo vệ kiểu chỉ cảnh báo cho từng trang của app, nên ai sửa tay sẽ được hỏi lại trước. Không khoá hẳn được: app chạy với quyền của người đang dùng, nên ai dùng app cũng phải có quyền sửa. Trang đã có bảo vệ sẵn thì giữ nguyên.
+Mọi thao tác đều làm trên web app. Google Sheet là nơi lưu dữ liệu và lịch sử chốt: mở ra để xem lại, không sửa trực tiếp. App đặt bảo vệ kiểu chỉ cảnh báo cho từng trang của app, nên ai sửa tay sẽ được hỏi lại trước. Không khoá hẳn được: app chạy với quyền của người đang dùng, nên ai dùng app cũng phải có quyền sửa. Trang đã có bảo vệ sẵn thì giữ nguyên. Bảo vệ được đặt ngay khi app tạo trang; nếu ai đó gỡ đi, lưu cài đặt sẽ đặt lại. Nếu cập nhật từ phiên bản chưa bảo vệ trang, hãy lưu cài đặt một lần để các trang có sẵn cũng được bảo vệ.
 
 Các ô có dấu **\*** là bắt buộc; trang báo còn thiếu gì và viền đỏ ô chưa điền.
 
@@ -90,7 +90,7 @@ Các ô có dấu **\*** là bắt buộc; trang báo còn thiếu gì và viề
 6. **Xem lại chi tiêu của từng người** ở trang "Chi tiêu - <tên>" trong sheet: mỗi lần chốt một khối, mới nhất ở trên, liệt kê các khoản người đó dùng, phần của từng khoản và tổng. Mỗi khối là một nhóm hàng của Sheets: dòng "Chốt sổ" kèm tổng luôn hiện, bấm nút **+**/**−** cạnh dòng đó để mở hoặc đóng phần chi tiết. Mỗi lần chốt thêm khối của nó lên đầu, mở khối đó và đóng khối ngay trước; các khối khác giữ nguyên mở hay đóng như bạn để. Cột G (ẩn) giữ mã của từng lần chốt để app biết trang đã có những lần chốt nào. Khi đổi tên, khi trang bị thiếu hay ghi dở, hoặc lần chốt đầu tiên sau khi cập nhật, app viết lại cả trang từ "Lịch sử chốt" và chỉ mở khối mới nhất, nên trang có cả các lần chốt từ trước khi có tính năng này và tự đổi tên theo.
 7. **Cài đặt** ở cuối trang dùng để đổi tên 3 người. Bước làm tròn chỉ đổi được ở ô B4 trang "Cài đặt" trong sheet; nên đổi ngay sau khi chốt sổ, lúc chưa có lần chuyển nào được ghi.
 
-Trang tự tải lại dữ liệu khi bạn quay lại tab. Bấm **Tải lại** để tải bất cứ lúc nào. Nếu trong lúc đó có người khác vừa thay đổi dữ liệu, app từ chối lần ghi, báo lỗi và tải số mới; xem lại rồi làm lại.
+Trang tự tải lại dữ liệu khi bạn quay lại tab. Bấm **Tải lại** để tải bất cứ lúc nào. Nếu trong lúc đó có người khác vừa thay đổi dữ liệu, app từ chối lần ghi, báo lỗi và tải số mới; xem lại rồi làm lại. Mỗi lần lưu mất vài giây, chốt sổ lâu hơn, vì mỗi bước là một lần gọi Google Sheets; mỗi thao tác app chỉ đọc mỗi trang một lần để rút ngắn thời gian này.
 
 ## Phát triển
 
@@ -101,7 +101,7 @@ npm ci
 npm run check   # ESLint, kiểm tra Prettier và chạy test
 ```
 
-Các test trong [`tests/`](tests) chạy `src/Code.js` trên một bản giả lập Google Sheets trong bộ nhớ. Trong đó có một lượt chạy 300 lần chốt sổ, so từng phần lẻ với một sổ tính bằng phân số chính xác.
+Các test trong [`tests/`](tests) chạy `src/Code.js` trên một bản giả lập Google Sheets trong bộ nhớ. Trong đó có một lượt chạy 300 lần chốt sổ, so từng phần lẻ với một sổ tính bằng phân số chính xác, và các test đếm số lần gọi và số lần đọc Google Sheets của từng thao tác.
 
 CI chạy các bước kiểm tra này ở mỗi pull request và mỗi lần push lên `main`, còn CodeQL quét code để tìm lỗi bảo mật.
 
@@ -115,11 +115,11 @@ Phần lớn các điểm dưới đây chỉ liên quan khi có người sửa 
 - Thêm khoản mua qua app. Dòng gõ tay vào trang "Khoản mua" không có ID, nên app sẽ cảnh báo và không cho chốt cho đến khi xoá dòng đó.
 - Ghi lần chuyển cũng qua app. Dòng `pay:` bị sửa tay đến mức không khớp với ID sẽ báo lỗi và chặn chốt sổ cho đến khi xoá.
 - Dòng bị chép có cùng ID với dòng gốc nên cả hai cùng báo lỗi. App không biết dòng nào là thật nên không xoá dòng nào, kể cả khi dòng được chép đúng lúc app đang xoá: hãy xoá dòng thừa ngay trong trang "Khoản mua".
-- Không chèn, xoá hay di chuyển cột trong trang "Khoản mua", và không đổi tên 3 trang. Cột F–H phải luôn là 3 cột "… dùng"; nếu cột bị lệch, hoặc mất một trang sau khi đã chốt, app dừng và báo lỗi thay vì chia sai.
+- Không chèn, xoá hay di chuyển cột trong trang "Khoản mua", và không đổi tên 3 trang. Cột F–H phải luôn là 3 cột "… dùng"; nếu cột bị lệch, hoặc mất một trang sau khi đã chốt, app dừng và báo lỗi thay vì chia sai. Cột A–G của trang "Lịch sử chốt" cũng vậy: chốt sổ kiểm tra các cột này trước khi đổi bất cứ gì. Ghi chú ở các cột sau cột I của "Khoản mua" và sau cột H của "Lịch sử chốt" được bỏ qua.
 - Tên 3 người phải khác nhau và dài tối đa 30 ký tự. Tên dài hơn gõ tay vào trang "Cài đặt" làm app dừng và báo lỗi cho tới khi sửa ô đó cho ngắn lại.
 - Ô người trả và ô số tiền phải là số. Ô bị sửa thành chữ, ngày tháng hay giá trị ô đánh dấu sẽ báo lỗi ở dòng đó.
 - Phải ghi đủ mọi lần chuyển mới chốt được, nên kỳ chỉ đóng khi mọi người đã chuyển xong. Mỗi kỳ chứa được khoảng 300 khoản mua; quá mức đó app sẽ yêu cầu ghi các lần chuyển và chốt sổ trước khi thêm khoản mới.
-- Không sửa các trang "Chi tiêu - <tên>"; app sẽ ghi đè. Trang trùng tên do bạn tự tạo (có nội dung và ô A1 không bắt đầu bằng "Chi tiêu của") thì app bỏ qua, không cập nhật, và trang web hiện cảnh báo nêu tên trang đó. Tên sửa tay trong trang "Cài đặt" sẽ có trang chi tiêu mới, trang cũ vẫn còn cho tới khi bạn xoá.
+- Không sửa các trang "Chi tiêu - <tên>"; app sẽ ghi đè. Trang trùng tên do bạn tự tạo (có nội dung và ô A1 không bắt đầu bằng "Chi tiêu của") thì app bỏ qua, không cập nhật, và trang web hiện cảnh báo nêu tên trang đó. Trang trùng tên mà còn trống thì app ghi vào và đặt bảo vệ. Tên sửa tay trong trang "Cài đặt" sẽ có trang chi tiêu mới, trang cũ vẫn còn cho tới khi bạn xoá.
 - Mỗi dòng trong "Lịch sử chốt" lưu các khoản mua của lần chốt đó dạng JSON ở cột cuối, để kiểm tra lại hoặc khôi phục. Các lần chuyển đã ghi nằm cùng danh sách với cùng các trường: `id` bắt đầu bằng `pay:`, `p` là người chuyển, `a` là số tiền, người nhận là người duy nhất có giá trị `false` trong `ex`. Khi cộng chi tiêu thì bỏ các dòng này ra. Lịch sử phiên bản của Google Sheets (Tệp → Lịch sử phiên bản) cũng ghi lại mọi thay đổi.
 - Không đưa URL web app, ID của bảng tính hay dữ liệu chi tiêu vào repo này.
 

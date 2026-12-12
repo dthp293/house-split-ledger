@@ -279,8 +279,16 @@ test('over many settle periods nobody drifts: carry always equals an exact ledge
   }
 });
 
+// Rows next to each other are deleted with one call, so a blank row splits the book into two blocks:
+// a settle can then stop between them.
+function splitBook() {
+  const s = sheets['Khoản mua'];
+  s.rows.splice(3, 0, []);
+}
+
 function settleStoppingAfter(deletes) {
   const d = payAll(addSample());
+  if (deletes > 0) splitBook();
   sheets['Khoản mua'].failDeleteAfter = deletes;
   assert.throws(() => app.settle(d.version, shownOf(d)), /maximum execution time/);
   sheets['Khoản mua'].failDeleteAfter = Infinity;
@@ -679,12 +687,13 @@ test('a row copied while it is being deleted makes the delete refuse instead of 
   const d = app.addItem(item(0, 3000, undefined, 'Gạo'));
   const s = sheets['Khoản mua'];
   const getRange = s.getRange.bind(s);
-  let once = true;
-  s.getRange = (r, c, nr, nc) => {
-    const range = getRange(r, c, nr, nc);
-    // Right after the app read the rows and found one copy, someone pastes a copy of the row.
-    if (once && r === 2 && c === 1 && nc === 8) {
-      once = false;
+  let n = 0;
+  s.getRange = (...a) => {
+    const range = getRange(...a);
+    if (a[0] !== 'A1:I') return range;
+    // The second read of the call is the one deleteItem checks for copies. Right after it found one row, someone
+    // pastes a copy, so only the scan just before deleting can see it.
+    if (++n === 2) {
       const values = range.getValues();
       s.rows.push(s.rows[1].slice());
       return { ...range, getValues: () => values };
@@ -698,11 +707,12 @@ test('a row copied while it is being deleted makes the delete refuse instead of 
 
 test('settling deletes the right rows even if someone inserts a row in the sheet meanwhile', () => {
   addSample();
+  splitBook();
   const s = sheets['Khoản mua'];
-  const del = s.deleteRow.bind(s);
+  const del = s.deleteRows.bind(s);
   let once = true;
-  s.deleteRow = (i) => {
-    del(i);
+  s.deleteRows = (i, n) => {
+    del(i, n);
     if (once) {
       once = false;
       s.rows.splice(1, 0, ['typed-in', '2026-12-02', 'Gõ tay', 1, 500, true, true, true]); // inserted above
@@ -710,7 +720,10 @@ test('settling deletes the right rows even if someone inserts a row in the sheet
   };
   settleAll(app.getData());
   assert.deepEqual(
-    s.rows.slice(1).map((r) => r[0]),
+    s.rows
+      .slice(1)
+      .filter((r) => r[0] !== undefined)
+      .map((r) => r[0]),
     ['typed-in'],
   );
   const g = app.getData();
@@ -1738,6 +1751,105 @@ test('every sheet of the app gets a warning-only protection once, and existing p
     assert.match(pr[0].description, /web app/);
   }
   assert.deepEqual(sheets['Lịch sử chốt'].protections, [{ warningOnly: false, description: 'của chủ sheet' }]);
+});
+
+test('a protection removed by hand comes back when the settings are saved, not on every write', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  sheets['Khoản mua'].protections = [];
+  app.addItem(item(0, 100));
+  assert.deepEqual(sheets['Khoản mua'].protections, []); // ordinary writes skip the check, to stay fast
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.equal(sheets['Khoản mua'].protections.length, 1);
+  assert.equal(sheets['Khoản mua'].protections[0].warningOnly, true);
+});
+
+test('a spending sheet deleted by hand is made again, protected, on the next write', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300)));
+  delete sheets['Chi tiêu - Bình'];
+  app.addItem(item(1, 60));
+  assert.equal(sheets['Chi tiêu - Bình'].protections.length, 1);
+  assert.ok(personRows('Bình').length > 3);
+});
+
+test('a main sheet made again by the app is protected too', () => {
+  app.addItem(item(0, 100));
+  delete sheets['Lịch sử chốt']; // nothing settled yet, so the app may make it again
+  app.addItem(item(0, 100));
+  assert.equal(sheets['Lịch sử chốt'].protections.length, 1);
+});
+
+test('an empty spending sheet someone made by hand is protected when the app fills it', () => {
+  app.getData();
+  const s = new FakeSheet('Chi tiêu - Tôi');
+  s.book = sheets;
+  sheets['Chi tiêu - Tôi'] = s;
+  app.addItem(item(0, 100));
+  assert.ok(s.rows.length > 0);
+  assert.equal(s.protections.length, 1);
+});
+
+test('a history sheet with a column moved before G is refused when settling, before anything is deleted', () => {
+  const d = payAll(addSample());
+  sheets['Lịch sử chốt'].rows[0][6] = 'Ghi chú';
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Lịch sử chốt/);
+  assert.equal(sheets['Cài đặt'].rows[9][1], ''); // no settle plan was written
+  assert.equal(app.getData().items.length, d.items.length);
+});
+
+test('a note far to the right of the sheets does not change what is read', () => {
+  const d = app.addItem(item(0, 300));
+  sheets['Khoản mua'].rows[0][25] = 'ghi chú';
+  sheets['Khoản mua'].rows[1][20] = 'x';
+  sheets['Lịch sử chốt'].rows[0][15] = 'ghi chú';
+  const g = app.getData();
+  assert.deepEqual(g.items, d.items);
+  assert.deepEqual(g.result, d.result);
+});
+
+test('a column inserted by hand while a write is running is caught before anything is written', () => {
+  app.addItem(item(0, 300));
+  const s = sheets['Khoản mua'];
+  const pending = ctx.pending_;
+  let once = true;
+  // pending_ runs right after the layout check at the start of the write.
+  ctx.pending_ = () => {
+    if (once) {
+      once = false;
+      s.rows.forEach((r, i) => r.splice(5, 0, i === 0 ? 'Ghi chú' : 'x'));
+    }
+    return pending();
+  };
+  const before = s.rows.length;
+  assert.throws(() => app.addItem(item(1, 90)), /Cột F–H/);
+  assert.equal(s.rows.length, before);
+});
+
+test('a sheet the app makes is protected at once, even if that call then fails', () => {
+  app.getData();
+  delete sheets['Cài đặt']; // nothing settled yet, so the app may make it again
+  const head = sheets['Khoản mua'].rows[0];
+  head[5] = 'Ghi chú';
+  assert.throws(() => app.addItem(item(0, 100)), /Cột F–H/);
+  assert.equal(sheets['Cài đặt'].protections.length, 1);
+});
+
+test('every call checks the sheet layout again, even right after a call that passed', () => {
+  app.addItem(item(0, 100));
+  sheets['Khoản mua'].rows[0][5] = 'Ghi chú'; // a column inserted by hand in F
+  assert.throws(() => app.addItem(item(0, 100)), /Cột F–H/);
+  assert.throws(() => app.getData(), /Cột F–H/);
+});
+
+test('saving the same names keeps the spending sheets as they are; a new name rebuilds them', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300)));
+  const s = sheets['Chi tiêu - An'];
+  s.rows[5][1] = 'sửa tay';
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.equal(s.rows[5][1], 'sửa tay');
+  app.saveSettings({ names: ['An', 'Bình', 'Chí'] });
+  assert.notEqual(s.rows[5][1], 'sửa tay');
 });
 
 const groupsOf = (s) => s.groups.map((g) => [g.start, g.n, g.collapsed]).sort((a, b) => a[0] - b[0]);
