@@ -686,10 +686,11 @@ test('a copied row edited above the original is never deleted in place of it', (
 test('a row copied while it is being deleted makes the delete refuse instead of removing both', () => {
   const d = app.addItem(item(0, 3000, undefined, 'Gạo'));
   const s = sheets['Khoản mua'];
-  const getDataRange = s.getDataRange.bind(s);
+  const getRange = s.getRange.bind(s);
   let n = 0;
-  s.getDataRange = () => {
-    const range = getDataRange();
+  s.getRange = (...a) => {
+    const range = getRange(...a);
+    if (a[0] !== 'A1:I') return range;
     // The second read of the call is the one deleteItem checks for copies. Right after it found one row, someone
     // pastes a copy, so only the scan just before deleting can see it.
     if (++n === 2) {
@@ -1776,6 +1777,34 @@ test('a main sheet made again by the app is protected too', () => {
   delete sheets['Lịch sử chốt']; // nothing settled yet, so the app may make it again
   app.addItem(item(0, 100));
   assert.equal(sheets['Lịch sử chốt'].protections.length, 1);
+});
+
+test('an empty spending sheet someone made by hand is protected when the app fills it', () => {
+  app.getData();
+  const s = new FakeSheet('Chi tiêu - Tôi');
+  s.book = sheets;
+  sheets['Chi tiêu - Tôi'] = s;
+  app.addItem(item(0, 100));
+  assert.ok(s.rows.length > 0);
+  assert.equal(s.protections.length, 1);
+});
+
+test('a history sheet with a column moved before G is refused when settling, before anything is deleted', () => {
+  const d = payAll(addSample());
+  sheets['Lịch sử chốt'].rows[0][6] = 'Ghi chú';
+  assert.throws(() => app.settle(d.version, shownOf(d)), /Lịch sử chốt/);
+  assert.equal(sheets['Cài đặt'].rows[9][1], ''); // no settle plan was written
+  assert.equal(app.getData().items.length, d.items.length);
+});
+
+test('a note far to the right of the sheets does not change what is read', () => {
+  const d = app.addItem(item(0, 300));
+  sheets['Khoản mua'].rows[0][25] = 'ghi chú';
+  sheets['Khoản mua'].rows[1][20] = 'x';
+  sheets['Lịch sử chốt'].rows[0][15] = 'ghi chú';
+  const g = app.getData();
+  assert.deepEqual(g.items, d.items);
+  assert.deepEqual(g.result, d.result);
 });
 
 test('a column inserted by hand while a write is running is caught before anything is written', () => {

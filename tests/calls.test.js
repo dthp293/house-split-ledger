@@ -12,6 +12,7 @@ const CODE = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8
 let counting = false;
 let calls = 0;
 let reads = 0; // values read from a sheet: the calls that wait for Google
+let ranges = []; // A1 ranges read, to see which columns a call reads
 let reading = false;
 const hit = () => {
   if (counting) calls++;
@@ -40,6 +41,7 @@ for (const m of Object.getOwnPropertyNames(FakeSheet.prototype)) {
   const f = FakeSheet.prototype[m];
   FakeSheet.prototype[m] = function (...args) {
     hit();
+    if (counting && m === 'getRange' && typeof args[0] === 'string') ranges.push(this.name + '!' + args[0]);
     wrote(this, m);
     const sheet = this;
     const r = f.apply(this, args);
@@ -123,6 +125,7 @@ const payAll = (d) => {
 function count(fn) {
   calls = 0;
   reads = 0;
+  ranges = [];
   counting = true;
   try {
     return fn();
@@ -148,6 +151,8 @@ test('loading the page reads each sheet once', () => {
   count(() => call('getData'));
   // 3 main sheets, A1 of the 3 spending sheets, and "Cài đặt" again to see whether anyone wrote meanwhile.
   assert.equal(reads, 7);
+  // Column G of the history holds every settled item (up to 49,000 characters a settle): not read just to load.
+  assert.deepEqual(ranges, ['Khoản mua!A1:I', 'Lịch sử chốt!A1:F']);
   assert.ok(calls <= 32, String(calls));
 });
 
@@ -156,6 +161,7 @@ test('adding, deleting and recording a transfer each make a small, fixed number 
   // The 3 main sheets before the lock work, again before writing (to catch a column inserted meanwhile) and again
   // for the answer, plus A1 of the 3 spending sheets.
   assert.equal(reads, 12, 'addItem reads');
+  assert.ok(!ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
   assert.ok(calls <= 60, 'addItem ' + calls);
   const lines = [1, 2, 3, 4, 5].map((k) => ({ w: 'M' + k, a: String(100 * k), tax: '8', ex: [false, false, false] }));
   d = count(() => call('addReceipt', { date: '2026-12-01', p: 1, lines, taxes: {} }));
@@ -189,7 +195,8 @@ test('settling deletes the whole book in one call instead of row by row', () => 
   }
   assert.equal(d.items.length, 0);
   assert.deepEqual(deletes, [['deleteRows', 2, rows]]);
-  assert.ok(calls <= 165, String(calls));
+  assert.ok(ranges.includes('Lịch sử chốt!A1:H')); // settling writes the spending sheets from the whole history
+  assert.ok(calls <= 175, String(calls));
 });
 
 test('saving the same names does not rebuild the spending sheets', () => {
@@ -219,4 +226,36 @@ test('every answer matches what loading the page right after shows', () => {
   same(d, 'saveSettings');
   d = call('addItem', item(1, 50));
   same(d, 'addItem after a rename');
+});
+
+// The same checks (no value used after a write, answers equal a fresh load) on the paths that run before an action.
+test('a stopped settle, old use columns and a deleted spending sheet are handled on fresh data', () => {
+  const book = sheets['Khoản mua'];
+  d = call('addItem', item(0, 600));
+  d = call('addItem', item(1, 300));
+  d = payAll(d);
+  book.rows.splice(2, 0, []); // two blocks, so the settle can stop between two deletes
+  book.failDeleteAfter = 1;
+  assert.throws(() => call('settle', d.version, shownOf(d)), /maximum execution time/);
+  book.failDeleteAfter = Infinity;
+  d = call('getData');
+  assert.equal(d.items.length, 0);
+  assert.deepEqual(d, call('getData'));
+
+  d = call('addItem', item(2, 900));
+  const headers = book.rows[0].slice(5, 8);
+  book.rows[0].splice(5, 3, 'Người 1 không dùng', 'Người 2 không dùng', 'Người 3 không dùng');
+  book.rows.slice(1).forEach((r) => {
+    if (r[0]) [5, 6, 7].forEach((c) => (r[c] = r[c] !== true));
+  });
+  const migrated = call('getData');
+  assert.deepEqual(book.rows[0].slice(5, 8), headers);
+  assert.deepEqual(migrated.items, d.items);
+  assert.deepEqual(migrated, call('getData'));
+
+  const title = 'Chi tiêu - ' + d.names[2];
+  delete sheets[title];
+  d = call('addItem', item(1, 120));
+  assert.ok(sheets[title].rows.length > 0);
+  assert.deepEqual(d, call('getData'));
 });

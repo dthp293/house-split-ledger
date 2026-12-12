@@ -50,20 +50,15 @@ class FakeSheet {
   getLastRow() {
     return this.rows.length;
   }
-  // Like Sheets: from A1 to the last row and the last column that hold anything.
-  getDataRange() {
-    let w = 1;
-    this.rows.forEach((r) => {
-      for (let c = (r || []).length; c > w; c--) {
-        if (cell(r[c - 1]) !== '') {
-          w = c;
-          break;
-        }
-      }
-    });
-    return this.getRange(1, 1, Math.max(this.rows.length, 1), w);
-  }
   getRange(r, c, nr = 1, nc = 1) {
+    // A1 notation, also open-ended like "A1:I" (to the last row of the grid).
+    if (typeof r === 'string') {
+      const m = /^([A-Z])(\d+):([A-Z])(\d*)$/.exec(r);
+      assert.ok(m, 'unsupported A1 range ' + r);
+      const col = (x) => x.charCodeAt(0) - 64;
+      const top = Number(m[2]);
+      return this.getRange(top, col(m[1]), (m[4] ? Number(m[4]) : this.maxRows) - top + 1, col(m[3]) - col(m[1]) + 1);
+    }
     const rows = this.rows;
     const sheet = this;
     return {
