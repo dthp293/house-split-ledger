@@ -60,8 +60,10 @@ function server() {
 }
 
 // Opens the page. Calls named in `hold` wait until the test releases them, to play out slow answers.
-async function openPage(hold = {}) {
+// patch(ctx) can replace server functions, and people is how many names the page should show.
+async function openPage(hold = {}, patch = null, people = 3) {
   const { ctx, sheets } = server();
+  if (patch) patch(ctx);
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => errors.push(e.message));
@@ -119,7 +121,7 @@ async function openPage(hold = {}) {
     },
   };
   // The first load has run once the server has made its sheets and the page shows the names.
-  await page.until(() => sheets['Khoản mua'] && page.all('#r-p option').length === 3, 'the page to load');
+  await page.until(() => sheets['Khoản mua'] && page.all('#r-p option').length === people, 'the page to load');
   return page;
 }
 
@@ -257,4 +259,61 @@ test('page: history numbers the server could not read show as ?', async () => {
   page.click(page.$('reload'));
   await page.until(() => page.w.document.body.textContent.includes('? khoản'), 'the history');
   assert.match(page.w.document.body.textContent, /\? khoản · tổng \?/);
+});
+
+test('page: people, ticks and name fields follow the number of people the server sends', async () => {
+  const names = ['A', 'B', 'C', 'D', '<b>E</b>'];
+  const sent = [];
+  const patch = (ctx) => {
+    const getData = ctx.getData;
+    const answer = () => {
+      getData(); // makes the sheets
+      const item = { id: 'i1', date: '2026-12-01', w: 'Gạo', p: 3, a: 101, ex: [false, false, false, false, false] };
+      const carry = [0, 0, 0, 0, 0];
+      const unit = ctx.unit_(5);
+      const result = ctx.compute_({ items: [item], carry, step: 1 });
+      return {
+        names,
+        unit,
+        step: 1,
+        carry,
+        version: 1,
+        items: [item],
+        warnings: [],
+        history: [],
+        historyCount: 0,
+        result,
+      };
+    };
+    ctx.getData = answer;
+    ctx.addItem = (input) => (sent.push(input), answer());
+    ctx.saveSettings = (input) => (sent.push(input), answer());
+  };
+  const page = await openPage({}, patch, 5);
+  assert.equal(page.all('#people .person:not(.total)').length, 5);
+  assert.equal(page.all('#detail details').length, 5);
+  assert.equal(page.all('#f-use input').length, 5);
+  assert.deepEqual(
+    page.all('#s-names input').map((x) => x.value),
+    names,
+  );
+  assert.equal(page.all('#people b, #detail b, #items b').length, 0, 'names stay text');
+  assert.match(page.$('people').textContent, /¥20⅕/);
+  page.click(page.$('r-open'));
+  assert.equal(page.all('#r-lines .r-u').length, 5);
+  page.type(page.$('f-w'), 'Trứng');
+  page.type(page.$('f-a'), '300');
+  page.click(page.$('f-use4'));
+  page.click(page.$('f-submit'));
+  await page.until(() => sent.length === 1, 'the purchase to be sent');
+  assert.deepEqual([...sent[0].ex], [false, false, false, false, true]);
+  await page.until(() => page.$('f-w').value === '', 'the form to clear');
+  page.type(page.$('s-n3'), ' ');
+  page.click(page.$('s-save'));
+  assert.equal(page.$('s-msg').textContent, 'Nhập đủ tên 5 người.');
+  page.type(page.$('s-n3'), 'Đ');
+  page.click(page.$('s-save'));
+  await page.until(() => sent.length === 2, 'the names to be sent');
+  assert.deepEqual([...sent[1].names], ['A', 'B', 'C', 'Đ', '<b>E</b>']);
+  assert.deepEqual(page.errors, []);
 });

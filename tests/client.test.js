@@ -33,17 +33,31 @@ test('the page script parses', () => {
   assert.doesNotThrow(() => new Function(script));
 });
 
-test('fractions of a yen are shown with fraction characters', () => {
-  const fmt6 = new Function(
-    script.match(/const FR = [^;]*;/)[0] +
-      script.match(/function fmt6\(u, sign\) \{[\s\S]*?\n {6}\}/)[0] +
-      'return fmt6;',
+test('fractions of a yen are shown with fraction characters, the same on the page and in the sheet', () => {
+  const fmtShare = new Function(
+    script.match(/const FRACTIONS = \{[^}]*\};/)[0] +
+      script.match(/function fmtShare\(u, unit, sign\) \{[\s\S]*?\n {6}\}/)[0] +
+      'return fmtShare;',
   )();
-  assert.equal(fmt6(14860), '¥2,476⅔');
-  assert.equal(fmt6(-4, true), '−¥⅔');
-  assert.equal(fmt6(2, true), '+¥⅓');
-  assert.equal(fmt6(0), '¥0');
-  assert.equal(fmt6(600), '¥100');
+  assert.equal(fmtShare(14860, 6), '¥2,476⅔');
+  assert.equal(fmtShare(-4, 6, true), '−¥⅔');
+  assert.equal(fmtShare(2, 6, true), '+¥⅓');
+  assert.equal(fmtShare(0, 6), '¥0');
+  assert.equal(fmtShare(600, 6), '¥100');
+  // Books of 4–6 people count in sixtieths.
+  assert.equal(fmtShare(60 * 1234 + 12, 60), '¥1,234⅕');
+  assert.equal(fmtShare(45, 60), '¥¾');
+  assert.equal(fmtShare(60 * 12 + 7, 60), '¥12 7/60');
+  assert.equal(fmtShare(-7, 60, true), '−¥7/60');
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8');
+  const yenShare = new Function(
+    code.match(/const FRACTIONS = \{[^}]*\};/)[0] +
+      code.match(/function yenShare_\(u, unit\) \{[\s\S]*?\n\}/)[0] +
+      'return yenShare_;',
+  )();
+  for (const unit of [6, 60]) {
+    for (let u = 0; u < unit * 3; u++) assert.equal(yenShare(u, unit), fmtShare(u, unit));
+  }
 });
 
 test('every value put into the page goes through esc()', () => {
@@ -82,7 +96,7 @@ test('settling sends the version seen when the confirm box opened, not a reloade
 
 test('the add form ticks everyone by default and sends who does not use the item', () => {
   assert.match(script, /\$\('f-use' \+ i\)\?\.checked \?\? true/);
-  assert.match(script, /ex = \[0, 1, 2\]\.map\(\(i\) => !\$\('f-use' \+ i\)\.checked\)/);
+  assert.match(script, /ex = D\.names\.map\(\(_, i\) => !\$\('f-use' \+ i\)\.checked\)/);
   assert.match(script, /\$\('f-use' \+ i\)\.checked = true/);
 });
 
@@ -137,7 +151,7 @@ test('the settle confirm box lists every recorded transfer', () => {
 });
 
 test('names being typed in settings are kept when the page reloads, until they are saved', () => {
-  assert.match(script, /\$\('s-n' \+ i\)\.addEventListener\('input', \(\) => \{\s*namesDirty = true;/);
+  assert.match(script, /\$\('s-names'\)\.addEventListener\('input', \(\) => \{\s*namesDirty = true;/);
   assert.match(script, /if \(!namesDirty && document\.activeElement !== el\) el\.value = D\.names\[i\];/);
   assert.match(script, /if \(ok\) \{\s*namesDirty = false;/);
 });
@@ -162,16 +176,17 @@ test('a successful write clears old errors and messages; a reload on returning t
 test('each person gets a toggle list of the purchases, with the ones they do not use struck through', () => {
   assert.match(script, /<details class="person-detail" data-i="\$\{i\}"/);
   assert.match(script, /class="dgrid ditem\$\{d \? '' : ' off'\}"/);
-  assert.match(script, /\$\{d \? fmt6\(d\.sh\) : 'không dùng'\}/);
+  assert.match(script, /\$\{d \? fmt\(d\.sh\) : 'không dùng'\}/);
   // Open lists stay open when the page is drawn again.
   assert.match(script, /const openDetail = new Set\(\[\.\.\.\$\('detail'\)\.querySelectorAll\('details\[open\]'\)\]/);
   assert.match(html, /\.ditem\.off \.t,[\s\S]*?text-decoration: line-through;/);
 });
 
 test('required fields are marked and checked before anything is sent', () => {
-  for (const id of ['f-w', 'f-a', 'f-date', 'r-date', 'p-amt', 'p-date', 's-n0', 's-n1', 's-n2']) {
+  for (const id of ['f-w', 'f-a', 'f-date', 'r-date', 'p-amt', 'p-date']) {
     assert.match(html, new RegExp('id="' + id + '"[^>]*\\brequired\\b'), id + ' is required');
   }
+  assert.match(script, /id="s-n\$\{i\}"[^>]*\brequired\b/, 'every name is required');
   assert.match(html, /\.tried input:invalid/);
   assert.match(script, /if \(!\$\('f-date'\)\.value\) \{\s*\$\('f-msg'\)\.textContent = 'Chọn ngày mua\.';/);
   assert.match(script, /if \(!\$\('p-date'\)\.value\) \{\s*\$\('p-msg'\)\.textContent = 'Chọn ngày chuyển\.';/);

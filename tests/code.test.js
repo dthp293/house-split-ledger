@@ -948,6 +948,8 @@ test('a settle plan edited in the sheet is refused as broken and nothing is writ
     { m: plan.m.map((m) => ['=1', m[1], m[2]]) },
     { m: plan.m.map((m) => [m[0], -5, m[2]]) },
     { m: plan.m.map((m) => [m[0], m[1], '1x1']) },
+    { m: plan.m.map((m) => [m[0], m[1], m[2] + '0']) },
+    { m: plan.m.map((m) => [m[0], m[1], m[2].slice(1)]) },
     { m: 'x' },
     { ids: plan.ids.map((_, i) => i) },
     { ids: 'all' },
