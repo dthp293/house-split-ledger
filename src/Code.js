@@ -1,6 +1,6 @@
 /**
  * Sổ chia tiền nhà: web app cho 3 người, dữ liệu lưu trong chính Google Sheet này.
- * Mọi số tiền tính bằng số nguyên theo đơn vị 1/6 yên, nên chia cho 1, 2 hoặc 3 người luôn chính xác.
+ * Mọi số tiền tính bằng số nguyên theo đơn vị 1/6 yên, nên chia cho 1, 2 hoặc 3 người luôn chính xác (xem unit_).
  *
  * @OnlyCurrentDoc
  */
@@ -41,12 +41,15 @@ const PERSON_HEADERS = ['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥
 // Một ô của Google Sheets chứa tối đa 50.000 ký tự.
 const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
+// Số người trong sổ. Phần tính toán và kiểm tra dữ liệu nhận số người qua tham số (tới 6 người, xem unit_);
+// vị trí các ô trong sheet thì vẫn cố định cho 3 người.
+const PEOPLE = 3;
 const MAX_AMOUNT = 1e9;
 // Một lần chuyển tiền giữa hai người được ghi thành một dòng ở "Khoản mua" với ID
 // pay:<người chuyển>:<người nhận>:<số tiền>:<mã>, người số 1–3. Người chuyển ở cột "Ai trả", chỉ người nhận được
 // đánh dấu. Dòng này chỉ đổi số dư, không tính vào tổng chi. ID mang sẵn số liệu nên sửa tay lệch là bị phát hiện.
 const PAY_PREFIX = 'pay:';
-const PAY_ID = /^pay:([123]):([123]):([1-9][0-9]{0,9}):[^:]+$/;
+const PAY_ID = /^pay:([1-9]):([1-9]):([1-9][0-9]{0,9}):[^:]+$/;
 // Giới hạn độ dài JSON các khoản khi thêm khoản mua, chừa chỗ cho các lần chuyển và phần còn lại của dòng lịch sử.
 const MAX_ITEMS_TEXT = 40000;
 // Hoá đơn: tối đa bao nhiêu món, và tổng trước thuế tối đa (giữ tích số tiền × thuế trong phạm vi số nguyên chính xác).
@@ -389,16 +392,15 @@ function markPaid(expectedVersion, shown, input) {
       throw new Error('Sổ đã quá dài. Hoàn tác các lần ghi chuyển bị trùng hoặc nhầm rồi thử lại.');
     }
     const id = PAY_PREFIX + (pay.from + 1) + ':' + (pay.to + 1) + ':' + pay.amt + ':' + Utilities.getUuid();
-    sheet_(SHEET_ITEMS).appendRow([
-      id,
-      "'" + pay.date,
-      txt_('Đã chuyển: ' + st.names[pay.from] + ' → ' + st.names[pay.to]),
-      pay.from + 1,
-      pay.amt,
-      pay.to === 0,
-      pay.to === 1,
-      pay.to === 2,
-    ]);
+    sheet_(SHEET_ITEMS).appendRow(
+      [
+        id,
+        "'" + pay.date,
+        txt_('Đã chuyển: ' + st.names[pay.from] + ' → ' + st.names[pay.to]),
+        pay.from + 1,
+        pay.amt,
+      ].concat(st.names.map((_, i) => i === pay.to)),
+    );
     dirty_();
     checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
     setVersion_(st.version + 1);
@@ -409,15 +411,15 @@ function markPaid(expectedVersion, shown, input) {
 function saveSettings(input) {
   return withLock_(() => {
     const st = read_();
-    const names = [0, 1, 2].map((i) =>
+    const names = st.names.map((_, i) =>
       cleanText_(input && input.names && input.names[i], MAX_NAME, 'Tên người ' + (i + 1)),
     );
     // Trang web chỉ đổi tên; bước làm tròn sửa ở trang Cài đặt trong sheet (ô B4), không gửi thì giữ nguyên.
     const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
     // Tiêu đề cột sẽ trùng tiêu đề kiểu cũ và bị đọc ngược.
-    if (new Set(names.map((n) => n.toLowerCase())).size < 3) {
-      throw new Error('Tên 3 người phải khác nhau, để không nhầm người chuyển và người nhận.');
+    if (new Set(names.map((n) => n.toLowerCase())).size < names.length) {
+      throw new Error('Tên ' + names.length + ' người phải khác nhau, để không nhầm người chuyển và người nhận.');
     }
     if (names.every((n, i) => n + ' dùng' === OLD_USE_HEADERS[i])) {
       throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
@@ -471,7 +473,7 @@ function settle(expectedVersion, shown) {
       ? 'Đã chuyển: ' +
         pays
           .map((it) => {
-            const t = payInfo_(it.id);
+            const t = payInfo_(it.id, st.names.length);
             return (
               st.names[t.from] + ' → ' + st.names[t.to] + ' ¥' + t.amt.toLocaleString('en-US') + ' (' + it.date + ')'
             );
@@ -603,14 +605,29 @@ function receiptLines_(lines, taxes) {
   });
 }
 
+// Một yên bằng bao nhiêu đơn vị tính: số nhỏ nhất chia hết cho mọi số người có thể dùng chung một món, để phần của
+// mỗi người luôn là số nguyên. Sổ tới 3 người dùng 1/6 yên, sổ 4–6 người dùng 1/60 yên.
+function unit_(people) {
+  if (!(Number.isInteger(people) && people >= 1 && people <= 6)) throw new Error('Số người phải từ 1 đến 6.');
+  return people <= 3 ? 6 : 60;
+}
+
+function sum_(a) {
+  return a.reduce((x, y) => x + y, 0);
+}
+
+// Số người lấy từ số phần lẻ (mỗi người một số).
 function compute_(st) {
-  const paid = [0, 0, 0],
-    owe = [0, 0, 0],
-    detail = [[], [], []],
+  const people = st.carry.map((_, i) => i),
+    U = unit_(people.length),
+    zeros = () => people.map(() => 0);
+  const paid = zeros(),
+    owe = zeros(),
+    detail = people.map(() => []),
     // Không có prototype: ID như "__proto__" hay "constructor" chỉ là một khoá bình thường.
     errors = Object.create(null);
-  const sent = [0, 0, 0],
-    got = [0, 0, 0];
+  const sent = zeros(),
+    got = zeros();
   let errorCount = 0;
   // ID trùng (ví dụ chép tay một dòng) sẽ bị tính hai lần: báo lỗi thay vì dùng.
   const seen = new Map();
@@ -624,46 +641,47 @@ function compute_(st) {
       return;
     }
     if (it.pay) {
-      const pe = payError_(it);
+      const pe = payError_(it, people.length);
       if (pe) {
         errors[it.id] = pe;
         errorCount++;
         return;
       }
-      const t = payInfo_(it.id);
+      const t = payInfo_(it.id, people.length);
       sent[t.from] += t.amt;
       got[t.to] += t.amt;
       return;
     }
     const n = it.ex.filter((x) => !x).length;
-    const e = itemError_(it, n);
+    const e = itemError_(it, n, people.length);
     if (e) {
       errors[it.id] = e;
       errorCount++;
       return;
     }
     paid[it.p] += it.a;
-    const sh = (6 * it.a) / n; // luôn là số nguyên vì n là 1, 2 hoặc 3
-    [0, 1, 2].forEach((i) => {
+    const sh = (U * it.a) / n; // luôn là số nguyên, xem unit_
+    people.forEach((i) => {
       if (!it.ex[i]) {
         owe[i] += sh;
         detail[i].push({ id: it.id, w: it.w, a: it.a, n: n, sh: sh });
       }
     });
   });
-  const net = [0, 1, 2].map((i) => st.carry[i] + 6 * (paid[i] + sent[i] - got[i]) - owe[i]);
-  const S = 6 * st.step;
+  const net = people.map((i) => st.carry[i] + U * (paid[i] + sent[i] - got[i]) - owe[i]);
+  const S = U * st.step;
   const q = net.map((x) => Math.floor(x / S));
   const fr = net.map((x, i) => x - q[i] * S);
-  const k = -(q[0] + q[1] + q[2]);
-  [0, 1, 2]
+  const k = -sum_(q);
+  people
+    .slice()
     .sort((a, b) => fr[b] - fr[a] || a - b)
     .slice(0, k)
     .forEach((i) => {
       q[i]++;
     });
   const r = q.map((x) => x * st.step);
-  const newCarry = net.map((x, i) => x - 6 * r[i]);
+  const newCarry = net.map((x, i) => x - U * r[i]);
   const transfers = [];
   const cr = r
     .map((b, i) => ({ i: i, b: b }))
@@ -695,7 +713,7 @@ function compute_(st) {
     detail: detail,
     errors: errors,
     ok: errorCount === 0 && !(st.badRows && st.badRows.length),
-    total: paid[0] + paid[1] + paid[2],
+    total: sum_(paid),
   };
 }
 
@@ -703,25 +721,26 @@ function isPay_(id) {
   return String(id).indexOf(PAY_PREFIX) === 0;
 }
 
-// Người số 0–2 và số tiền lấy từ ID của dòng chuyển tiền; null nếu ID sai dạng.
-function payInfo_(id) {
+// Người (đánh số từ 0) và số tiền lấy từ ID của dòng chuyển tiền; null nếu ID sai dạng hoặc không có người đó.
+function payInfo_(id, people) {
   const m = PAY_ID.exec(String(id));
   if (!m) return null;
   const t = { from: Number(m[1]) - 1, to: Number(m[2]) - 1, amt: Number(m[3]) };
-  return t.from !== t.to && t.amt <= MAX_AMOUNT ? t : null;
+  return t.from < people && t.to < people && t.from !== t.to && t.amt <= MAX_AMOUNT ? t : null;
 }
 
-function payError_(it) {
-  const t = payInfo_(it.id);
+function payError_(it, people) {
+  const t = payInfo_(it.id, people);
   const bad = 'Dòng chuyển tiền bị sửa tay sai. Xoá dòng này rồi ghi lại lần chuyển.';
   if (!t) return bad;
-  const receivers = [0, 1, 2].filter((i) => !it.ex[i]);
+  const receivers = it.ex.map((_, i) => i).filter((i) => !it.ex[i]);
   if (it.p !== t.from || it.a !== t.amt || receivers.length !== 1 || receivers[0] !== t.to) return bad;
   return '';
 }
 
-function itemError_(it, n) {
-  if (!(Number.isInteger(it.p) && it.p >= 0 && it.p <= 2)) return 'Người trả không hợp lệ.';
+// n: số người dùng món này; people: số người trong sổ.
+function itemError_(it, n, people) {
+  if (!(Number.isInteger(it.p) && it.p >= 0 && it.p < people)) return 'Người trả không hợp lệ.';
   if (!(Number.isInteger(it.a) && it.a > 0 && it.a <= MAX_AMOUNT)) return 'Số tiền phải là số nguyên dương.';
   if (n === 0) return 'Phải có ít nhất 1 người dùng.';
   return '';
@@ -891,7 +910,7 @@ function read_(reuse) {
   const version = Number(sv[7]) || 0;
   if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
   // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100 = 600 phần sáu yên); số lớn hơn là bị sửa tay.
-  if (!validCarry_(carry)) {
+  if (!validCarry_(carry, names.length)) {
     throw new Error(
       'Phần lẻ (B5–B7) ở trang Cài đặt không hợp lệ: phải là 3 số nguyên nhỏ hơn 600 (¥100), tổng bằng 0. Lấy lại số đúng ở cột "Phần lẻ sau" của dòng cuối trang Lịch sử chốt.',
     );
@@ -913,7 +932,7 @@ function read_(reuse) {
       // Chỉ nhận ô kiểu số: ô TRUE, ngày tháng hay chữ sửa tay thành lỗi trên dòng đó thay vì bị đổi thành số.
       p: typeof r[3] === 'number' ? r[3] - 1 : NaN,
       a: typeof r[4] === 'number' ? r[4] : NaN,
-      ex: [5, 6, 7].map((c) => (old ? r[c] === true : r[c] !== true)),
+      ex: names.map((_, i) => (old ? r[5 + i] === true : r[5 + i] !== true)),
       pay: isPay_(r[0]),
     }));
   // Bỏ dòng trống, để số lần chốt và 3 lần gần nhất không tính dòng ai đó xoá nội dung bằng tay.
@@ -931,7 +950,7 @@ function read_(reuse) {
         n: count(r[1]),
         total: count(r[2]),
         tx: String(r[3]),
-        carry: validCarry_(carry) ? carry : null,
+        carry: validCarry_(carry, names.length) ? carry : null,
       };
     });
   return {
@@ -990,24 +1009,15 @@ function appendItems_(st, date, p, lines) {
   }
   const s = sheet_(SHEET_ITEMS);
   lines.forEach((l) => {
-    const e = itemError_({ p: p, a: l.a }, l.ex.filter((x) => !x).length);
+    const e = itemError_({ p: p, a: l.a }, l.ex.filter((x) => !x).length, st.names.length);
     if (e) throw new Error(e);
   });
   // Ghi mọi món bằng một lệnh: nếu Google lỗi giữa chừng thì không món nào được ghi, nên bấm lưu lại không bị trùng.
-  const values = lines.map((l) => [
-    Utilities.getUuid(),
-    "'" + date,
-    txt_(l.w),
-    p + 1,
-    l.a,
-    !l.ex[0],
-    !l.ex[1],
-    !l.ex[2],
-  ]);
+  const values = lines.map((l) => [Utilities.getUuid(), "'" + date, txt_(l.w), p + 1, l.a].concat(l.ex.map((x) => !x)));
   const row = s.getLastRow() + 1;
   const missing = row + values.length - 1 - s.getMaxRows();
   if (missing > 0) s.insertRowsAfter(s.getMaxRows(), missing);
-  s.getRange(row, 1, values.length, 8).setValues(values);
+  s.getRange(row, 1, values.length, values[0].length).setValues(values);
   dirty_();
   checkboxes_(row, values.length);
 }
@@ -1074,7 +1084,7 @@ function names_() {
 // Tên 3 người từ ô B1–B3. Ô trống thì dùng "Người N". Tên gõ tay dài quá thì báo lỗi rõ ràng, thay vì để
 // việc tạo trang "Chi tiêu - <tên>" lỗi mãi ở mọi lần mở app.
 function cleanNames_(cells) {
-  const names = [0, 1, 2].map((i) => {
+  const names = Array.from({ length: PEOPLE }, (_, i) => {
     const n = String(cells[i] || 'Người ' + (i + 1));
     if (n.length > MAX_NAME) {
       throw new Error(
@@ -1100,7 +1110,7 @@ function useHeaders_(names) {
 function checkboxes_(row, count) {
   if (count < 1) return;
   sheet_(SHEET_ITEMS)
-    .getRange(row, 6, count, 3)
+    .getRange(row, 6, count, PEOPLE)
     .setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
 }
 
@@ -1155,7 +1165,7 @@ function pending_() {
   const v = vals_(SHEET_SETTINGS)[9][1];
   if (v === '' || v == null) return null;
   const p = safeJson_(v);
-  if (!validPlan_(p)) throw planBroken_();
+  if (!validPlan_(p, PEOPLE)) throw planBroken_();
   return p;
 }
 
@@ -1169,17 +1179,18 @@ function planBroken_() {
 
 // Kế hoạch chốt đúng như settle tạo ra. Ô này nằm trong sheet nên ai có quyền sửa cũng dán được nội dung
 // khác: kiểm tra đủ mọi trường, để không ghi công thức hay xoá dòng theo một kế hoạch bị sửa.
-function validPlan_(p) {
+function validPlan_(p, people) {
   const str = (x) => typeof x === 'string';
   const count = (x) => Number.isInteger(x) && x >= 0;
-  const carry = (c) => validCarry_(c);
+  const carry = (c) => validCarry_(c, people);
   if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
   if (!str(p.id) || !p.id || !str(p.when) || !str(p.tx)) return false;
   // ID rỗng sẽ xoá mọi dòng chưa có ID (dòng gõ tay), mà lịch sử không ghi lại.
   if (!Array.isArray(p.ids) || !p.ids.every((x) => str(x) && x !== '')) return false;
   if (!carry(p.carry) || (p.before !== undefined && !carry(p.before))) return false;
   if (!count(p.total) || !count(p.version) || (p.n !== undefined && !count(p.n))) return false;
-  // m (có từ khi lịch sử ghi số tiền lúc chốt): mỗi dòng [người trả 0–2, số tiền, cờ "không dùng" của 3 người, ví dụ "010"].
+  // m (có từ khi lịch sử ghi số tiền lúc chốt): mỗi dòng [người trả (từ 0), số tiền, cờ "không dùng" của từng người,
+  // ví dụ "010"].
   if (p.m === undefined) return true;
   return (
     Array.isArray(p.m) &&
@@ -1188,23 +1199,26 @@ function validPlan_(p) {
       (m) =>
         Array.isArray(m) &&
         m.length === 3 &&
-        [0, 1, 2].includes(m[0]) &&
+        Number.isInteger(m[0]) &&
+        m[0] >= 0 &&
+        m[0] < people &&
         Number.isInteger(m[1]) &&
         m[1] > 0 &&
         m[1] <= MAX_AMOUNT &&
         str(m[2]) &&
-        /^[01]{3}$/.test(m[2]),
+        m[2].length === people &&
+        /^[01]+$/.test(m[2]),
     )
   );
 }
 
-// Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100 = 600 phần sáu yên) và tổng bằng 0.
-function validCarry_(c) {
+// Mỗi người một phần lẻ, luôn nhỏ hơn một bước làm tròn lớn nhất (¥100) và tổng bằng 0.
+function validCarry_(c, people) {
   return (
     Array.isArray(c) &&
-    c.length === 3 &&
-    c.every((x) => Number.isInteger(x) && Math.abs(x) < 6 * 100) &&
-    c[0] + c[1] + c[2] === 0
+    c.length === people &&
+    c.every((x) => Number.isInteger(x) && Math.abs(x) < unit_(people) * 100) &&
+    sum_(c) === 0
   );
 }
 
@@ -1318,7 +1332,7 @@ function personSheet_(title) {
 function renamePersonSheets_(oldNames, newNames) {
   const ss = ss_();
   const moves = [];
-  [0, 1, 2].forEach((i) => {
+  newNames.forEach((_, i) => {
     if (oldNames[i] === newNames[i]) return;
     const s = ss.getSheetByName(personSheetName_(oldNames[i]));
     if (!s || !isOwnPersonSheet_(s)) return;
@@ -1334,17 +1348,36 @@ function renamePersonSheets_(oldNames, newNames) {
   dirty_(true);
 }
 
-// ⅙ yên dưới dạng chữ, ví dụ 6004 → "¥1,000⅔".
-function yen6_(u) {
-  const w = Math.floor(u / 6),
-    r = u % 6;
-  return '¥' + (w || !r ? w.toLocaleString('en-US') : '') + ['', '⅙', '⅓', '½', '⅔', '⅚'][r];
+// Số tiền theo đơn vị unit (xem unit_) dưới dạng chữ, ví dụ 6004 phần sáu → "¥1,000⅔". Phân số không có ký tự riêng
+// thì viết rời: "¥12 7/60". Trang web có hàm fmt giống hệt.
+const FRACTIONS = {
+  '1/6': '⅙',
+  '1/5': '⅕',
+  '1/4': '¼',
+  '1/3': '⅓',
+  '2/5': '⅖',
+  '1/2': '½',
+  '3/5': '⅗',
+  '2/3': '⅔',
+  '3/4': '¾',
+  '4/5': '⅘',
+  '5/6': '⅚',
+};
+function yenShare_(u, unit) {
+  const w = Math.floor(u / unit),
+    r = u % unit;
+  if (!r) return '¥' + w.toLocaleString('en-US');
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const f = r / gcd(r, unit) + '/' + unit / gcd(r, unit);
+  const whole = w ? w.toLocaleString('en-US') : '';
+  return '¥' + whole + (FRACTIONS[f] || (w ? ' ' : '') + f);
 }
 
 // Một khối của trang chi tiêu người i cho một lần chốt: dòng "Chốt sổ" (kèm tổng), tiêu đề cột, các khoản,
 // dòng tổng và một dòng trống. Nhóm hàng của Sheets là các dòng từ tiêu đề cột tới dòng tổng; dòng "Chốt sổ"
 // ở ngoài, nên nhóm đóng lại vẫn thấy tổng. Dòng trống ngăn hai nhóm liền nhau bị gộp làm một.
 function personBlock_(i, names, h) {
+  const U = unit_(names.length);
   const rows = [[txt_('Chốt sổ ' + h.when)], PERSON_HEADERS.concat(['Phần của ' + names[i]]).map(txt_)];
   const bold = [1, 2];
   if (!Array.isArray(h.items)) {
@@ -1354,15 +1387,15 @@ function personBlock_(i, names, h) {
     h.items.forEach((it) => {
       if (!it || isPay_(it.id) || !Array.isArray(it.ex) || it.ex[i] !== false) return;
       const n = it.ex.filter((x) => x === false).length;
-      if (typeof it.a !== 'number' || !Number.isInteger(it.a) || it.a <= 0 || n < 1 || n > 3) return;
-      const sh = (6 * it.a) / n;
+      if (typeof it.a !== 'number' || !Number.isInteger(it.a) || it.a <= 0 || n < 1 || n > names.length) return;
+      const sh = (U * it.a) / n;
       total += sh;
-      rows.push([txt_(it.date), txt_(it.w), txt_(names[it.p] || '?'), it.a, n, txt_(yen6_(sh))]);
+      rows.push([txt_(it.date), txt_(it.w), txt_(names[it.p] || '?'), it.a, n, txt_(yenShare_(sh, U))]);
     });
     if (!total) rows.push(['', txt_('Không dùng chung khoản nào.')]);
     bold.push(rows.length + 1);
-    rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yen6_(total))]);
-    rows[0] = [rows[0][0], '', '', '', txt_('Phải chịu'), txt_(yen6_(total))];
+    rows.push(['', txt_('Tổng phải chịu'), '', '', '', txt_(yenShare_(total, U))]);
+    rows[0] = [rows[0][0], '', '', '', txt_('Phải chịu'), txt_(yenShare_(total, U))];
   }
   const group = [2, rows.length - 1];
   rows.push([]);
@@ -1470,6 +1503,7 @@ function rebuildPersonSheet_(s, out) {
 function pack_(st) {
   return {
     names: st.names,
+    unit: unit_(st.names.length),
     step: st.step,
     carry: st.carry,
     version: st.version,
@@ -1514,12 +1548,12 @@ function cleanItem_(input, where) {
   const w = cleanText_(input.w, 100, (where ? where + ': ' : '') + 'Món / nơi mua');
   const p = person_(input.p);
   const a = amount_(input.a);
-  const ex = [0, 1, 2].map((i) => !!(input.ex && input.ex[i] === true));
+  const ex = Array.from({ length: PEOPLE }, (_, i) => !!(input.ex && input.ex[i] === true));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date))
     ? String(input.date)
     : Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
   const it = { w: w, p: p, a: a, ex: ex, date: date };
-  const e = itemError_(it, ex.filter((x) => !x).length);
+  const e = itemError_(it, ex.filter((x) => !x).length, PEOPLE);
   if (e) throw new Error((where ? where + ': ' : '') + e);
   return it;
 }
@@ -1528,7 +1562,7 @@ function cleanPay_(input) {
   if (!input || typeof input !== 'object') throw new Error('Dữ liệu lần chuyển không hợp lệ.');
   const from = person_(input.from),
     to = person_(input.to);
-  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x <= 2) || from === to) {
+  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x < PEOPLE) || from === to) {
     throw new Error('Người chuyển và người nhận phải là hai người khác nhau.');
   }
   const amt = amount_(input.amt);
