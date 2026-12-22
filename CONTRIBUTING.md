@@ -1,6 +1,6 @@
 # Contributing conventions
 
-These rules cover commit messages, branch names, pull request titles and pull request descriptions. Write all of them in **English**, even though the app's interface is in Vietnamese.
+These rules cover commit messages, branch names, pull request titles and pull request descriptions. Write all of them in **English**, even though the app's interface is in Vietnamese. The one exception is the collapsed manual test steps in a PR description (section 4), which are in Vietnamese.
 
 The README exists in two languages: `README.md` (English, shown on GitHub) and `README.vi.md` (Vietnamese). When one changes, update the other in the same PR.
 
@@ -113,7 +113,10 @@ Use the template in `.github/pull_request_template.md`; GitHub fills it in autom
 
 1. **Summary:** 1–3 sentences on what changes for the housemates and why.
 2. **Changes:** grouped by area (Server, Page, Tests, CI, Docs). Name the concrete behavior, not every file.
-3. **Test plan:** `npm run check` plus a checklist of what was actually run, with results. Anything not verified stays unchecked with a short reason. Never check a box for something that wasn't run.
+3. **Test plan:** `npm run check` plus a checklist of what was actually run, with results. Anything not verified stays unchecked with a short reason. Never check a box for something that wasn't run. End the section with the manual test steps: how to try the change in a real Apps Script web app, written in **Vietnamese** inside a collapsed `<details>` block titled "Cách test thực tế trên Apps Script".
+   - Use a new test sheet, never the real book.
+   - Give made-up inputs and the exact result to expect at each step, and cover what this PR changes.
+   - If the app doesn't change (docs, CI or tests only), write "Không cần: <lý do>" in the block instead.
 4. **Notes:** follow-ups, migration steps for existing sheets, or anything the reviewer should know. Optional.
 
 AI-generated descriptions end with the line `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.

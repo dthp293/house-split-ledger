@@ -1,6 +1,6 @@
 # Notes for Claude
 
-- Follow `CONTRIBUTING.md` for commit messages, branch names, PR titles and PR descriptions. All of them are in English. PR titles use the commit format `<type>(<scope>): <summary>`, and the PR body uses `.github/pull_request_template.md`.
+- Follow `CONTRIBUTING.md` for commit messages, branch names, PR titles and PR descriptions. All of them are in English, except the manual test steps every PR description must include: in Vietnamese, inside a collapsed `<details>` block at the end of the test plan. PR titles use the commit format `<type>(<scope>): <summary>`, and the PR body uses `.github/pull_request_template.md`.
 - Split commits by role (server → page → tests → ci/config → docs). Never one big commit.
 - Run `npm run check` (ESLint + Prettier + tests, same as CI) before committing.
 - Only commit or push when the user asks. Branch from `main`; never commit to `main` directly. Merge PRs with a merge commit.
