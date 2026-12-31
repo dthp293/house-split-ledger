@@ -744,3 +744,31 @@ test('page: the payer and the ticks stay with the person when two people swap na
   assert.equal(payer(), 'Tôi mới');
   assert.deepEqual(page.errors, []);
 });
+
+test('page: with 5 or 6 people the names break after the third one, with fewer they do not', async () => {
+  const NAMES = ['An', 'Bình', 'Chi', 'Dũng', 'Em', 'Phúc'];
+  for (const people of [2, 3, 4, 5, 6]) {
+    const page = await openPage(
+      {},
+      (ctx) => {
+        const { version } = ctx.getData();
+        ctx.saveSettings({ names: NAMES.slice(0, people), people, version });
+      },
+      people,
+    );
+    add(page, 'Gạo', '1000');
+    await page.until(() => rowCount(page) === 1 && page.all('#items .item').length === 1, 'the purchase');
+    page.click(page.$('r-open'));
+    const want = people > 4 ? [3, people - 3] : [people];
+    for (const box of ['#items .chips', '#f-use', '#r-lines .r-use']) {
+      const rows = [0];
+      for (const el of page.all(box)[0].children) {
+        if (el.className === 'brk') rows.push(0);
+        else rows[rows.length - 1]++;
+      }
+      assert.deepEqual(rows, want, people + ' people, ' + box);
+    }
+    assert.equal(page.$('app').classList.contains('rows3'), people > 4);
+    assert.deepEqual(page.errors, []);
+  }
+});
