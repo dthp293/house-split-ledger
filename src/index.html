@@ -185,6 +185,24 @@
         color: var(--ink);
         overflow-wrap: anywhere;
       }
+      /* Sổ 5–6 người: xuống hàng sau người thứ 3 (3 – 2, 3 – 3), thay vì dồn hàng đầu cho đầy. Chỗ hẹp quá thì tự xuống
+         hàng sớm hơn, không cắt giữa tên. */
+      .rows3 #f-use {
+        display: flex;
+        flex-wrap: wrap;
+      }
+      .rows3 .r-use,
+      .rows3 #f-use {
+        gap: 4px 10px;
+      }
+      .rows3 .chk {
+        margin-right: 0;
+      }
+      .brk {
+        flex-basis: 100%;
+        height: 0;
+        margin-top: -4px;
+      }
       /* Chỉ dành cho trình đọc màn hình. */
       .sr {
         position: absolute;
@@ -531,6 +549,29 @@
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
+      /* Máy tính bảng, sổ 5–6 người: cột "ai dùng" quá hẹp cho 3 tên, nên trong form nó xuống hàng riêng. */
+      @media (min-width: 621px) and (max-width: 1040px) {
+        .rows3 .grid {
+          grid-template-columns: minmax(0, 1.7fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(11.5rem, 1.7fr) 3.5rem;
+        }
+        .rows3 .add-row {
+          grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) 6.5rem;
+        }
+        .rows3 .receipt .r-line {
+          grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.1fr) 4.5rem minmax(0, 1fr) 4.5rem auto;
+        }
+        .rows3 .item .c-x {
+          flex-wrap: wrap;
+        }
+        .rows3 .r-head > :nth-last-child(-n + 2) {
+          visibility: hidden;
+        }
+        .rows3 .add-row .c-u,
+        .rows3 .receipt .r-line .r-use {
+          grid-row: 2;
+          grid-column: 1 / -1;
+        }
+      }
       /* Màn hình hẹp: mỗi khoản thành một thẻ hai dòng. */
       @media (max-width: 620px) {
         .thead {
@@ -568,6 +609,16 @@
           border-bottom: 1px solid var(--line);
         }
         .receipt .r-line .r-w {
+          grid-column: 1 / -1;
+        }
+        /* 5–6 người: ô tên người dùng cả chiều ngang, nút ✕ lên cạnh tên món. */
+        .rows3 .receipt .r-line .r-w {
+          grid-column: 1;
+        }
+        .rows3 .receipt .r-line .r-del {
+          grid-area: 1 / 2;
+        }
+        .rows3 .receipt .r-line .r-use {
           grid-column: 1 / -1;
         }
         .receipt .r-head {
@@ -959,6 +1010,9 @@
         // Số người của sổ lúc bắt đầu sửa cài đặt.
         namesBase = 0;
       const nm = (i) => D.names[i];
+      // Các ô tên, có chỗ xuống hàng sau người thứ 3 khi sổ có 5–6 người.
+      const inRows = (parts) =>
+        parts.map((h, i) => (parts.length > 4 && i === 3 ? '<span class="brk"></span>' : '') + h).join('');
       const ARROW = '<span aria-hidden="true">→</span><span class="sr">chuyển cho</span>';
       // Form vừa đóng: đưa chỗ đang chọn về nút id, trừ khi người dùng đã sang chỗ khác.
       const backTo = (form, id) => {
@@ -1058,6 +1112,7 @@
       function draw() {
         const before = drawnNames;
         drawnNames = D.names;
+        $('app').classList.toggle('rows3', D.names.length > 4);
         // Số thứ tự cũ của người i: cùng tên, hoặc cùng chỗ khi chỉ đổi tên; -1 là người mới.
         const was = D.names.map((n, i) =>
           before.includes(n) ? before.indexOf(n) : i < before.length && !D.names.includes(before[i]) ? i : -1,
@@ -1078,12 +1133,12 @@
         pick(sel, keep);
         const useBox = $('f-use'),
           useKeep = was.map((k) => $('f-use' + k)?.checked ?? true);
-        useBox.innerHTML = D.names
-          .map(
+        useBox.innerHTML = inRows(
+          D.names.map(
             (n, i) =>
               `<label class="chk"><input type="checkbox" id="f-use${i}"${useKeep[i] ? ' checked' : ''}>${esc(n)}</label>`,
-          )
-          .join('');
+          ),
+        );
         // Dữ liệu đổi trong lúc hộp xác nhận chốt sổ đang mở: đóng hộp, bắt xem lại số mới.
         if (!$('confirm').hidden && D.version !== settleVersion) {
           $('confirm').hidden = true;
@@ -1116,12 +1171,12 @@
           (buys.length
             ? buys
                 .map((it) => {
-                  const chips = it.ex
-                    .map(
+                  const chips = inRows(
+                    it.ex.map(
                       (x, i) =>
                         `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}${x ? '<span class="sr"> (không dùng)</span>' : ''}</span>`,
-                    )
-                    .join('');
+                    ),
+                  );
                   const err = errOf(it.id);
                   const del = dup(it)
                     ? ''
@@ -1276,14 +1331,14 @@
         }
       }
       const rUse = () =>
-        D.names
-          .map(
+        inRows(
+          D.names.map(
             (_, i) =>
               '<label class="chk"><input type="checkbox" class="r-u" checked><span class="r-nm">' +
               esc(nm(i)) +
               '</span></label>',
-          )
-          .join('');
+          ),
+        );
 
       // Trang hay được để mở nhiều ngày: ngày mặc định đi theo hôm nay, trừ khi người dùng đã chọn ngày khác.
       let dateAuto = today();
