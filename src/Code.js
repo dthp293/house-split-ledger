@@ -1,6 +1,7 @@
 /**
- * Sổ chia tiền nhà: web app cho 3 người, dữ liệu lưu trong chính Google Sheet này.
- * Mọi số tiền tính bằng số nguyên theo đơn vị 1/6 yên, nên chia cho 1, 2 hoặc 3 người luôn chính xác (xem unit_).
+ * Sổ chia tiền: web app cho 2 đến 6 người (mặc định 3), dữ liệu lưu trong chính Google Sheet này.
+ * Mọi số tiền tính bằng số nguyên theo đơn vị 1/6 yên (sổ 4–6 người: 1/60 yên), nên chia cho bao nhiêu người trong
+ * sổ cũng luôn chính xác (xem unit_).
  *
  * @OnlyCurrentDoc
  */
@@ -9,44 +10,64 @@ const SHEET_ITEMS = 'Khoản mua';
 const SHEET_SETTINGS = 'Cài đặt';
 const SHEET_HISTORY = 'Lịch sử chốt';
 const ITEM_HEADERS = ['ID', 'Ngày', 'Món / nơi mua', 'Ai trả (người số)', 'Số tiền (¥)'];
-// Cột F–H: ô đánh dấu "<tên> dùng" (đánh dấu = người đó dùng chung món). Tiêu đề lấy tên ở trang Cài đặt.
+// Từ cột F, mỗi người một cột ô đánh dấu "<tên> dùng" (đánh dấu = người đó dùng chung món); sổ 3 người là F–H, sổ 6
+// người là F–K. Tiêu đề lấy tên ở trang Cài đặt.
 // Sheet tạo trước đây có tiêu đề cũ "Người X không dùng" (đánh dấu = không dùng): app tự đổi sang kiểu mới.
 const OLD_USE_HEADERS = ['Người 1 không dùng', 'Người 2 không dùng', 'Người 3 không dùng'];
-const HISTORY_HEADERS = [
+// Tiêu đề tạm của các cột đó trong lúc đổi tên.
+const TEMP_USE = '(đang đổi tên ';
+// unit: ký hiệu đơn vị của phần lẻ, xem unitText_.
+const historyHeaders_ = (unit) => [
   'Thời điểm chốt',
   'Số khoản',
   'Tổng chi (¥)',
   'Lệnh chuyển',
-  'Phần lẻ trước (⅙ ¥)',
-  'Phần lẻ sau (⅙ ¥)',
+  'Phần lẻ trước (' + unit + ' ¥)',
+  'Phần lẻ sau (' + unit + ' ¥)',
   'Các khoản đã chốt (JSON)',
   'Mã lần chốt',
 ];
-const SETTINGS_LABELS = [
+const settingsLabels_ = (unit) => [
   'Tên người 1',
   'Tên người 2',
   'Tên người 3',
   'Chuyển tiền tròn đến (¥)',
-  'Phần lẻ người 1 (⅙ ¥)',
-  'Phần lẻ người 2 (⅙ ¥)',
-  'Phần lẻ người 3 (⅙ ¥)',
+  'Phần lẻ người 1 (' + unit + ' ¥)',
+  'Phần lẻ người 2 (' + unit + ' ¥)',
+  'Phần lẻ người 3 (' + unit + ' ¥)',
   'Phiên bản dữ liệu',
 ];
+// Dòng 11–17 của "Cài đặt", chỉ có ở sổ khác 3 người. Không có các dòng này là sổ 3 người, như mọi sổ tạo trước đây.
+const COUNT_LABEL = 'Số người';
+const extraLabels_ = (unit) => [
+  COUNT_LABEL,
+  'Tên người 4',
+  'Tên người 5',
+  'Tên người 6',
+  'Phần lẻ người 4 (' + unit + ' ¥)',
+  'Phần lẻ người 5 (' + unit + ' ¥)',
+  'Phần lẻ người 6 (' + unit + ' ¥)',
+];
+const SETTINGS_ROWS = 17;
 const PENDING_LABEL = 'Lần chốt đang ghi (app tự quản lý)';
 // Mỗi người một trang liệt kê các khoản mình dùng, nhóm theo từng lần chốt. App viết lại cả trang từ
 // "Lịch sử chốt" sau mỗi lần chốt hay đổi tên, nên trang luôn khớp lịch sử; ô A1 đánh dấu trang do app ghi.
 const PERSON_PREFIX = 'Chi tiêu - ';
 const PERSON_MARK = 'Chi tiêu của ';
+// Tên tạm của trang chi tiêu trong lúc đổi tên người.
+const PARKED = '~Đang đổi tên ';
 const PERSON_HEADERS = ['Ngày', 'Món / nơi mua', 'Ai trả', 'Số tiền (¥)', 'Số người dùng'];
 // Một ô của Google Sheets chứa tối đa 50.000 ký tự.
 const MAX_CELL_TEXT = 49000;
 const STEPS = [1, 10, 100];
-// Số người trong sổ. Phần tính toán và kiểm tra dữ liệu nhận số người qua tham số (tới 6 người, xem unit_);
-// vị trí các ô trong sheet thì vẫn cố định cho 3 người.
-const PEOPLE = 3;
+// Số người trong sổ, chọn khi sổ còn trống (xem resize_). Đọc bằng peopleCount_().
+const DEFAULT_PEOPLE = 3;
+const MIN_PEOPLE = 2;
+const MAX_PEOPLE = 6;
+const STALE_PEOPLE = 'Số người trong sổ vừa thay đổi. Bấm Tải lại rồi nhập lại.';
 const MAX_AMOUNT = 1e9;
 // Một lần chuyển tiền giữa hai người được ghi thành một dòng ở "Khoản mua" với ID
-// pay:<người chuyển>:<người nhận>:<số tiền>:<mã>, người số 1–3. Người chuyển ở cột "Ai trả", chỉ người nhận được
+// pay:<người chuyển>:<người nhận>:<số tiền>:<mã>, người đánh số từ 1. Người chuyển ở cột "Ai trả", chỉ người nhận được
 // đánh dấu. Dòng này chỉ đổi số dư, không tính vào tổng chi. ID mang sẵn số liệu nên sửa tay lệch là bị phát hiện.
 const PAY_PREFIX = 'pay:';
 const PAY_ID = /^pay:([1-9]):([1-9]):([1-9][0-9]{0,9}):[^:]+$/;
@@ -56,7 +77,7 @@ const MAX_ITEMS_TEXT = 40000;
 const MAX_RECEIPT_LINES = 30;
 const MAX_RECEIPT_TOTAL = 1e7;
 const DUP_ID_MESSAGE = 'ID này nằm ở nhiều dòng (dòng bị chép). Xoá dòng thừa ngay trong sheet "Khoản mua".';
-// Tên người gõ tay ở ô B1–B3 cũng phải ngắn như khi lưu từ trang web, vì tên trang chi tiêu có giới hạn độ dài.
+// Tên người gõ tay trong trang Cài đặt cũng phải ngắn như khi lưu từ trang web, vì tên trang chi tiêu có giới hạn độ dài.
 const MAX_NAME = 30;
 // Đọc ảnh hoá đơn bằng Gemini API (gói miễn phí). Khoá đặt ở Script Properties (GEMINI_API_KEY), không bao giờ
 // nằm trong code hay gửi về trang. Model đổi được bằng GEMINI_MODEL, khi Google ngừng model mặc định.
@@ -106,9 +127,13 @@ function doGet() {
 
 function getData() {
   begin_();
+  // Sổ mới tạo: tạo các trang trong khoá, để hai người cùng mở lần đầu không cùng tạo một trang.
+  if (CORE_SHEETS.some((name) => !sheet_(name))) return withLock_(() => pack_(read_()));
   setup_();
   // Một lần chốt trước bị dừng giữa chừng, hoặc sheet còn cột kiểu cũ: xử lý xong rồi mới trả dữ liệu.
-  if (pending_() || needsMigration_() || personSheetsMissing_()) return withLock_(() => pack_(read_()));
+  // Cột "… dùng" không theo thứ tự tên: có thể chỉ do đọc đúng lúc ai đó đổi tên, nên đọc lại trong khoá.
+  if (pending_() || needsMigration_() || staleHeaders_() || movedUse_() || personSheetsMissing_())
+    return withLock_(() => pack_(read_()));
   // Đọc không khoá: nếu đúng lúc đó có người đang chốt, các trang có thể bị đọc ở hai thời điểm khác nhau.
   // Khi phiên bản đổi hoặc một lần chốt bắt đầu trong lúc đọc, đọc lại trong khoá cho chắc.
   const st = read_(true);
@@ -123,10 +148,12 @@ function getData() {
 function addItem(input) {
   return withLock_(() => {
     const st = read_();
+    const key = requestKey_(input);
+    if (alreadySaved_(st, key)) return pack_(read_());
     const it = discount_(cleanItem_(input), input.off, input.offYen, '');
     const tax = taxRate_(input && input.tax);
     const lines = tax ? receiptLines_([{ w: it.w, a: it.a, rate: tax, ex: it.ex }], {}) : [it];
-    appendItems_(st, it.date, it.p, lines);
+    appendItems_(st, it.date, it.p, lines, key);
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -141,6 +168,8 @@ function addReceipt(input) {
     if (!input || typeof input !== 'object' || !Array.isArray(input.lines)) {
       throw new Error('Dữ liệu hoá đơn không hợp lệ.');
     }
+    const key = requestKey_(input);
+    if (alreadySaved_(st, key)) return pack_(read_());
     if (input.lines.length < 1 || input.lines.length > MAX_RECEIPT_LINES) {
       throw new Error('Hoá đơn phải có từ 1 đến ' + MAX_RECEIPT_LINES + ' món.');
     }
@@ -155,7 +184,7 @@ function addReceipt(input) {
       head = head || it;
       return { w: it.w, a: it.a, rate: taxRate_(l && l.tax), ex: it.ex };
     });
-    appendItems_(st, head.date, head.p, receiptLines_(raw, input.taxes || {}));
+    appendItems_(st, head.date, head.p, receiptLines_(raw, input.taxes || {}), key);
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -188,7 +217,7 @@ function readReceipt(image) {
   const model = props.getProperty('GEMINI_MODEL') || GEMINI_MODEL;
   if (!/^[a-z0-9][a-z0-9.-]{0,63}$/.test(model)) throw new Error('GEMINI_MODEL trong Script Properties không hợp lệ.');
   // Đếm lượt sau khi chắc chắn sẽ gọi Gemini: thử khi chưa cài khoá thì không mất lượt.
-  photoQuota_();
+  const left = photoQuota_();
   const request = {
     method: 'post',
     contentType: 'application/json',
@@ -205,7 +234,7 @@ function readReceipt(image) {
   let why = 'format';
   for (let k = 1; k <= 2; k++) {
     const got = geminiReceipt_(askGemini_(url, request));
-    if (got.receipt) return receiptFromGemini_(got.receipt);
+    if (got.receipt) return Object.assign(receiptFromGemini_(got.receipt), { left: left });
     why = got.why;
     // Ghi vào nhật ký (trang Lần thực thi trong trình soạn thảo) để biết vì sao. Không ghi ảnh, khoá hay chữ trên hoá đơn.
     console.log('Gemini: câu trả lời không dùng được (lần ' + k + '): ' + JSON.stringify(got.log));
@@ -215,28 +244,34 @@ function readReceipt(image) {
 }
 
 // Đếm số lần đọc ảnh của người đang dùng trong bộ nhớ đệm của script, theo khoá tạm của người đó (không cần
-// email hay quyền mới). Chỉ chặn ở mức gần đúng: hai lần gọi cùng lúc có thể cùng lọt qua.
+// email hay quyền mới). Lưu thời điểm của từng lần, nên "trong 10 phút qua" luôn tính lùi từ lúc bấm. Vẫn chỉ là mức gần
+// đúng: hai lần gọi cùng lúc có thể cùng lọt qua, và Google có thể xoá bộ nhớ đệm sớm.
+// Trả về số lượt còn lại sau lần này, theo thứ tự của PHOTO_LIMITS.
 function photoQuota_() {
   const cache = CacheService.getScriptCache();
-  const who = Session.getTemporaryActiveUserKey() || 'anon';
-  PHOTO_LIMITS.forEach(([max, secs]) => {
-    // Mỗi cửa sổ thời gian có khoá riêng theo mốc bắt đầu, nên tự hết hạn mà không cần dọn.
-    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
-    const n = Number(cache.get(key)) || 0;
-    if (n >= max) {
+  const key = 'photo:' + (Session.getTemporaryActiveUserKey() || 'anon');
+  const now = Math.floor(Date.now() / 1000);
+  const longest = Math.max(...PHOTO_LIMITS.map(([, secs]) => secs));
+  const saved = safeJson_(cache.get(key));
+  const times = (Array.isArray(saved) ? saved : []).filter((t) => t > now - longest);
+  const left = PHOTO_LIMITS.map(([max, secs]) => {
+    const recent = times.filter((t) => t > now - secs);
+    if (recent.length >= max) {
+      const wait = Math.ceil((recent[recent.length - max] + secs - now) / 60);
       throw new Error(
         'Bạn đã đọc ' +
           max +
           ' ảnh trong ' +
           (secs >= 3600 ? secs / 3600 + ' giờ' : secs / 60 + ' phút') +
-          ' qua. Đợi một lúc rồi thử lại, hoặc nhập tay.',
+          ' qua. Thử lại sau khoảng ' +
+          (wait > 90 ? Math.ceil(wait / 60) + ' giờ' : wait + ' phút') +
+          ', hoặc nhập tay.',
       );
     }
+    return max - recent.length - 1;
   });
-  PHOTO_LIMITS.forEach(([, secs]) => {
-    const key = 'photo:' + who + ':' + secs + ':' + Math.floor(Date.now() / 1000 / secs);
-    cache.put(key, String((Number(cache.get(key)) || 0) + 1), secs);
-  });
+  cache.put(key, JSON.stringify(times.concat([now])), longest);
+  return left;
 }
 
 // Gửi yêu cầu tới Gemini và trả về phần thân đã đọc JSON (null nếu không phải JSON). Gemini quá tải (503) hay lỗi
@@ -250,6 +285,11 @@ function askGemini_(url, request) {
     res = UrlFetchApp.fetch(url, request);
   }
   const code = res.getResponseCode();
+  if (code === 429 && paidQuota_(res.getContentText())) {
+    throw new Error(
+      'Gemini báo hết lượt, nhưng không phải lượt của gói miễn phí: project của khoá này có vẻ đã gắn thanh toán, nên mỗi lần đọc ảnh có thể bị tính tiền. Kiểm tra Billing Tier ở AI Studio → Projects, và dùng khoá của một project ghi Free.',
+    );
+  }
   if (code === 429) {
     throw new Error(
       'Đã hết lượt đọc ảnh miễn phí của Gemini (giới hạn mỗi phút hoặc mỗi ngày). Thử lại sau hoặc nhập tay.',
@@ -271,6 +311,18 @@ function askGemini_(url, request) {
   }
   if (code !== 200) throw new Error('Gemini đang lỗi (mã ' + code + '). Thử lại sau hoặc nhập tay.');
   return safeJson_(res.getContentText());
+}
+
+// Lỗi hết lượt (429) có phải của gói trả phí không: mọi giới hạn bị vượt đều không có chữ "FreeTier" trong mã, hoặc
+// project đã chạm mức chi tối đa. Google không cho biết gói của khoá khi đọc thành công, nên đây là lúc duy nhất (cùng
+// với lỗi 402) app nhận ra được; trang web luôn hiện lời nhắc kiểm tra. Không rõ thì coi là gói miễn phí.
+function paidQuota_(text) {
+  const e = (safeJson_(text) || {}).error || {};
+  const ids = (Array.isArray(e.details) ? e.details : [])
+    .flatMap((d) => (d && Array.isArray(d.violations) ? d.violations : []))
+    .map((v) => String((v && v.quotaId) || ''))
+    .filter(Boolean);
+  return (ids.length > 0 && ids.every((id) => !/FreeTier/i.test(id))) || /spend(ing)? (cap|limit)/i.test(e.message);
 }
 
 // Lấy JSON hoá đơn từ câu trả lời của Gemini. Bỏ phần "suy nghĩ" của model (thought: true) và lấy từ dấu { đầu
@@ -321,11 +373,11 @@ function receiptFromGemini_(r) {
     // Giảm 100% không lưu được (tiền giảm phải nhỏ hơn giá), nên bỏ ngay ở đây và báo.
     const pct = whole(l.discountPercent, 99);
     if (pct === null && whole(l.discountPercent, 100) === 100) {
-      warnings.push('Món "' + name + '": giảm 100% không hợp lệ, đã bỏ.');
+      warnings.push('Dòng ' + (k + 1) + ' trên ảnh: giảm 100% không hợp lệ, đã bỏ phần giảm.');
     }
     let yen = whole(l.discountYen, price - 1);
     if (whole(l.discountYen, MAX_RECEIPT_TOTAL) !== null && yen === null) {
-      warnings.push('Món "' + name + '": tiền giảm không nhỏ hơn giá, đã bỏ.');
+      warnings.push('Dòng ' + (k + 1) + ' trên ảnh: tiền giảm không nhỏ hơn giá, đã bỏ phần giảm.');
     }
     lines.push({
       w: name,
@@ -402,7 +454,7 @@ function markPaid(expectedVersion, shown, input) {
       ].concat(st.names.map((_, i) => i === pay.to)),
     );
     dirty_();
-    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1);
+    checkboxes_(sheet_(SHEET_ITEMS).getLastRow(), 1, st.names.length);
     setVersion_(st.version + 1);
     return pack_(read_());
   });
@@ -411,9 +463,19 @@ function markPaid(expectedVersion, shown, input) {
 function saveSettings(input) {
   return withLock_(() => {
     const st = read_();
-    const names = st.names.map((_, i) =>
-      cleanText_(input && input.names && input.names[i], MAX_NAME, 'Tên người ' + (i + 1)),
-    );
+    const given = input && Array.isArray(input.names) ? input.names : [];
+    // Đổi số người phải gửi rõ people, và chỉ khi trang đang thấy số liệu mới nhất: trang mở từ trước khi người khác
+    // đổi số người mà bấm lưu tên thì bị từ chối, không đổi ngược số người lại.
+    const people = input && input.people !== undefined ? Number(input.people) : st.names.length;
+    if (!(Number.isInteger(people) && people >= MIN_PEOPLE && people <= MAX_PEOPLE)) {
+      throw new Error('Số người phải từ ' + MIN_PEOPLE + ' đến ' + MAX_PEOPLE + '.');
+    }
+    const resized = people !== st.names.length;
+    if (given.length !== people || (resized && Number(input.version) !== st.version)) throw new Error(STALE_PEOPLE);
+    if (resized && !st.empty) {
+      throw new Error('Chỉ đổi được số người khi sổ còn trống (chưa có khoản mua, lần chuyển hay lần chốt nào).');
+    }
+    const names = Array.from({ length: people }, (_, i) => cleanText_(given[i], MAX_NAME, 'Tên người ' + (i + 1)));
     // Trang web chỉ đổi tên; bước làm tròn sửa ở trang Cài đặt trong sheet (ô B4), không gửi thì giữ nguyên.
     const step = input && input.step !== undefined ? Number(input.step) : st.step;
     if (!STEPS.includes(step)) throw new Error('Bước làm tròn phải là 1, 10 hoặc 100 yên.');
@@ -421,23 +483,29 @@ function saveSettings(input) {
     if (new Set(names.map((n) => n.toLowerCase())).size < names.length) {
       throw new Error('Tên ' + names.length + ' người phải khác nhau, để không nhầm người chuyển và người nhận.');
     }
-    if (names.every((n, i) => n + ' dùng' === OLD_USE_HEADERS[i])) {
+    if (OLD_USE_HEADERS.every((h, i) => names[i] + ' dùng' === h)) {
       throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
     }
-    sheet_(SHEET_SETTINGS)
-      .getRange(1, 2, 4, 1)
-      .setValues([[txt_(names[0])], [txt_(names[1])], [txt_(names[2])], [step]]);
-    sheet_(SHEET_ITEMS)
-      .getRange(1, 6, 1, 3)
-      .setValues([useHeaders_(names)]);
-    dirty_();
+    if (resized) {
+      resize_(st, names, step);
+      return pack_(read_());
+    }
     // Tên xuất hiện khắp các trang chi tiêu, nên chỉ dựng lại khi tên thật sự đổi (mỗi lần chốt cũ là một nhóm dòng,
     // tốn một lệnh gọi Google cho mỗi nhóm). Trang bị mất thì withLock_ đã tạo lại.
     if (names.some((n, i) => n !== st.names[i])) {
-      renamePersonSheets_(st.names, names);
+      // Mỗi bước dừng giữa chừng đều được lần gọi sau làm nốt: trang chi tiêu đang mang tên tạm là trang thiếu và được
+      // dựng lại; tiêu đề tạm được thay bằng tên trong "Cài đặt" (staleNames_).
+      const moves = parkPersonSheets_(st.names, names);
+      writeUseHeaders_(names.map((_, i) => TEMP_USE + (i + 1) + ') dùng'));
+      writeNames_(names, step);
+      writeUseHeaders_(useHeaders_(names));
       writePersonSheets_();
+      unparkPersonSheets_(moves);
+    } else {
+      writeNames_(names, step);
+      writeUseHeaders_(useHeaders_(names));
     }
-    // Bảo vệ được đặt khi tạo trang; lưu cài đặt thì kiểm tra lại cả 6 trang, phòng khi ai đó đã gỡ bảo vệ.
+    // Bảo vệ được đặt khi tạo trang; lưu cài đặt thì kiểm tra lại mọi trang, phòng khi ai đó đã gỡ bảo vệ.
     protectSheets_();
     setVersion_(st.version + 1);
     return pack_(read_());
@@ -612,6 +680,11 @@ function unit_(people) {
   return people <= 3 ? 6 : 60;
 }
 
+// Ký hiệu đơn vị trong tiêu đề của sheet.
+function unitText_(people) {
+  return unit_(people) === 6 ? '⅙' : '1/60';
+}
+
 function sum_(a) {
   return a.reduce((x, y) => x + y, 0);
 }
@@ -774,55 +847,194 @@ function setup_() {
   const c = call_ || begin_();
   if (c.setup) return;
   const ss = ss_();
-  // Đã chốt sổ mà mất trang "Cài đặt" hay "Khoản mua" (thường là bị đổi tên): đừng tạo trang mới, vì sẽ mất
-  // phần lẻ hoặc các khoản chưa chốt.
-  const hist0 = sheet_(SHEET_HISTORY);
-  if ((!sheet_(SHEET_SETTINGS) || !sheet_(SHEET_ITEMS)) && hist0 && hist0.getLastRow() > 1) {
-    throw new Error(
+  // Trang chưa có, hoặc trống hẳn vì lần tạo trước dừng trước khi ghi tiêu đề.
+  const isNew = (name) => {
+    const s = sheet_(name);
+    return !s || (vals_(name).every((r) => r.every((v) => v === '')) && s.getLastRow() === 0);
+  };
+  const lost = (name) =>
+    new Error(
       'Không thấy trang "' +
-        SHEET_SETTINGS +
-        '" hoặc "' +
-        SHEET_ITEMS +
-        '" trong khi đã có lịch sử chốt. Nếu vừa đổi tên trang, hãy đặt lại đúng tên.',
+        name +
+        '" (hoặc trang bị xoá hết nội dung) trong khi sổ đã có dữ liệu. Nếu vừa đổi tên trang, hãy đặt lại đúng tên; nếu đã xoá, lấy lại bằng Lịch sử phiên bản của Google Sheets.',
     );
+  const make = (name, values) => {
+    const s = sheet_(name) || newSheet_(ss, name);
+    if (!s.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) protect_(s);
+    s.getRange(1, 1, values.length, values[0].length).setValues(values);
+    if (name !== SHEET_SETTINGS) s.setFrozenRows(1);
+    dirty_();
+  };
+  // Sổ đã dùng (đã chốt, hoặc đã ghi ít nhất một lần) mà mất một trang chính (thường là bị đổi tên): đừng tạo trang mới,
+  // vì sẽ mất phần lẻ, các khoản chưa chốt hoặc lịch sử.
+  if (isNew(SHEET_SETTINGS)) {
+    const hist0 = sheet_(SHEET_HISTORY);
+    if (hist0 && hist0.getLastRow() > 1) throw lost(SHEET_SETTINGS);
+    make(SHEET_SETTINGS, settingsRows_(['Tôi', 'Bạn A', 'Bạn B'], 1, 0).slice(0, 10));
+  } else {
+    const settings = sheet_(SHEET_SETTINGS);
+    if (checkSettingsLayout_(settings)[9] === '') {
+      settings.getRange(10, 1).setValue(PENDING_LABEL);
+      dirty_();
+    }
   }
-  const settings = sheet_(SHEET_SETTINGS);
-  if (!settings) {
-    const s = newSheet_(ss, SHEET_SETTINGS);
-    const values = [['Tôi'], ['Bạn A'], ['Bạn B'], [1], [0], [0], [0], [0]];
-    s.getRange(1, 1, 10, 2).setValues(
-      SETTINGS_LABELS.map((l, i) => [l, values[i][0]]).concat([
-        [
-          'Ghi chú',
-          'Trang này do web app quản lý. Chỉ sửa tay ô B4 (1, 10 hoặc 100); không sửa phần lẻ, phiên bản hay lần chốt đang ghi.',
-        ],
-        [PENDING_LABEL, ''],
-      ]),
-    );
-    dirty_();
-  } else if (checkSettingsLayout_(settings)[9] === '') {
-    settings.getRange(10, 1).setValue(PENDING_LABEL);
-    dirty_();
+  const used = () => readVersion_() > 0;
+  if (isNew(SHEET_ITEMS)) {
+    const hist0 = sheet_(SHEET_HISTORY);
+    if (used() || (hist0 && hist0.getLastRow() > 1)) throw lost(SHEET_ITEMS);
+    make(SHEET_ITEMS, [ITEM_HEADERS.concat(useHeaders_(names_()))]);
+  } else checkItemsLayout_(sheet_(SHEET_ITEMS));
+  if (isNew(SHEET_HISTORY)) {
+    if (used()) throw lost(SHEET_HISTORY);
+    make(SHEET_HISTORY, [historyHeaders_(unitText_(peopleCount_()))]);
+  } else checkHistoryLayout_(sheet_(SHEET_HISTORY));
+  c.setup = true;
+}
+
+// Các dòng của trang "Cài đặt" khi sổ chưa có phần lẻ: 10 dòng đầu như mọi sổ, dòng 11–17 trống ở sổ 3 người.
+// Người thứ 4–6 chưa có thì ô bên cạnh nhãn bỏ trống.
+function settingsRows_(names, step, version) {
+  const unit = unitText_(names.length);
+  const name = (i) => (i < names.length ? txt_(names[i]) : '');
+  const carry = (i) => (i < names.length ? 0 : '');
+  const values = [name(0), name(1), name(2), step, 0, 0, 0, version];
+  const extra = [names.length, name(3), name(4), name(5), carry(3), carry(4), carry(5)];
+  return settingsLabels_(unit)
+    .map((l, i) => [l, values[i]])
+    .concat([
+      [
+        'Ghi chú',
+        'Trang này do web app quản lý. Chỉ sửa tay ô B4 (1, 10 hoặc 100); không sửa phần lẻ, phiên bản hay lần chốt đang ghi.',
+      ],
+      [PENDING_LABEL, ''],
+    ])
+    .concat(extraLabels_(unit).map((l, i) => (names.length === DEFAULT_PEOPLE ? ['', ''] : [l, extra[i]])));
+}
+
+// Số người trong sổ, ở ô B11 của "Cài đặt". Không có dòng đó là sổ 3 người.
+function peopleCount_() {
+  const [label, n] = vals_(SHEET_SETTINGS)[10];
+  if (label !== COUNT_LABEL) return DEFAULT_PEOPLE;
+  if (Number.isInteger(n) && n >= MIN_PEOPLE && n <= MAX_PEOPLE) return n;
+  throw new Error(
+    'Số người (ô B11 trang Cài đặt) phải là số từ ' +
+      MIN_PEOPLE +
+      ' đến ' +
+      MAX_PEOPLE +
+      '. Lấy lại số cũ bằng Lịch sử phiên bản của Google Sheets.',
+  );
+}
+
+// Ghi tên và bước làm tròn trong một lệnh, để không bao giờ chỉ có một phần số tên là mới. Sổ 4–6 người có tên ở hai
+// chỗ (B1–B3, B12–B14), nên các ô ở giữa được ghi lại đúng giá trị vừa đọc trong khoá.
+function writeNames_(names, step) {
+  // Sổ 2 người: ô B3 bỏ trống.
+  const rows = [0, 1, 2].map((i) => [i < names.length ? txt_(names[i]) : '']).concat([[step]]);
+  if (names.length > 3) {
+    const now = vals_(SHEET_SETTINGS).map((r) => [typeof r[1] === 'string' && r[1] !== '' ? txt_(r[1]) : r[1]]);
+    rows.push(...now.slice(4, 11), ...names.slice(3).map((n) => [txt_(n)]));
+  }
+  sheet_(SHEET_SETTINGS).getRange(1, 2, rows.length, 1).setValues(rows);
+  dirty_();
+}
+
+function writeUseHeaders_(heads) {
+  sheet_(SHEET_ITEMS).getRange(1, 6, 1, heads.length).setValues([heads]);
+  dirty_();
+}
+
+// Đổi số người của một sổ còn trống. Mọi thứ của trang "Cài đặt" ghi trong một lệnh; từ đó số người mới có hiệu lực.
+// Nếu dừng sau lệnh đó, lần gọi sau thấy tiêu đề hai trang kia chưa khớp (staleHeaders_) hoặc thiếu trang chi tiêu
+// và làm nốt. Trang chi tiêu của người bị bớt được để lại, vì app không tự xoá trang nào.
+function resize_(st, names, step) {
+  const s = sheet_(SHEET_SETTINGS);
+  const old = st.names.length;
+  // Ghi chú người dùng để ở chỗ sắp ghi: không ghi đè.
+  const extra = vals_(SHEET_SETTINGS).slice(10);
+  if (extra[0][0] !== COUNT_LABEL && extra.some((r) => r.some((v) => v !== ''))) {
+    throw new Error('Dòng 11–17 (cột A–B) của trang "Cài đặt" đang có nội dung. Dời đi chỗ khác rồi đổi số người.');
   }
   const items = sheet_(SHEET_ITEMS);
-  if (!items) {
-    const s = newSheet_(ss, SHEET_ITEMS);
-    s.getRange(1, 1, 1, ITEM_HEADERS.length + 3).setValues([ITEM_HEADERS.concat(useHeaders_(names_()))]);
-    s.setFrozenRows(1);
-    dirty_();
-  } else {
-    checkItemsLayout_(items);
+  // Các cột trống bên phải có thể đã bị xoá: thêm lại cho đủ 6 cột "… dùng" và một cột trống sau chúng.
+  const columns = 6 + MAX_PEOPLE - items.getMaxColumns();
+  if (columns > 0) items.insertColumnsAfter(items.getMaxColumns(), columns);
+  const cells = items.getRange('F1:L').getValues();
+  if (cells.some((r) => r.slice(old, Math.max(old, names.length) + 1).some((v) => v !== '' && v !== false))) {
+    throw new Error(
+      'Các cột ngay sau cột "… dùng" của trang "Khoản mua" đang có nội dung. Dời đi chỗ khác rồi đổi số người.',
+    );
   }
-  const history = sheet_(SHEET_HISTORY);
-  if (!history) {
-    const s = newSheet_(ss, SHEET_HISTORY);
-    s.getRange(1, 1, 1, HISTORY_HEADERS.length).setValues([HISTORY_HEADERS]);
-    s.setFrozenRows(1);
-    dirty_();
-  } else {
-    checkHistoryLayout_(history);
+  const missing = SETTINGS_ROWS - s.getMaxRows();
+  if (missing > 0) s.insertRowsAfter(s.getMaxRows(), missing);
+  const moves = parkPersonSheets_(st.names, names);
+  s.getRange(1, 1, SETTINGS_ROWS, 2).setValues(settingsRows_(names, step, st.version + 1));
+  dirty_();
+  fixHeaders_();
+  writePersonSheets_();
+  unparkPersonSheets_(moves);
+  protectSheets_();
+}
+
+// Sổ chưa có dòng nào ở "Khoản mua" và "Lịch sử chốt". Xoá nội dung một dòng bằng phím Delete để lại FALSE ở các ô đánh
+// dấu: dòng đó cũng là dòng trống.
+function noRows_() {
+  const blank = (rows) => rows.slice(1).every((r) => r.every((v) => v === '' || v === false));
+  return blank(vals_(SHEET_ITEMS)) && (!sheet_(SHEET_HISTORY) || blank(vals_(SHEET_HISTORY)));
+}
+
+// Số cột "… dùng" liền nhau tính từ cột F.
+function useColumns_(cells) {
+  const k = cells.findIndex((h) => !/ dùng$/.test(String(h)));
+  return k < 0 ? cells.length : k;
+}
+
+// Lần đổi số người trước dừng giữa chừng: "Cài đặt" đã có số người mới mà tiêu đề hai trang kia thì chưa. Chỉ sổ còn
+// trống mới có thể như vậy; sổ đã có dữ liệu mà cột không khớp là cột bị chèn hoặc xoá, và báo lỗi.
+function staleUse_() {
+  const people = peopleCount_();
+  const use = vals_(SHEET_ITEMS)[0].slice(5);
+  const have = useColumns_(use);
+  return have !== people && have >= MIN_PEOPLE && use.slice(have, people).every((v) => v === '') && noRows_();
+}
+function staleHistory_() {
+  const head = vals_(SHEET_HISTORY)[0];
+  const other = unitText_(peopleCount_() > 3 ? DEFAULT_PEOPLE : MAX_PEOPLE);
+  return (
+    historyHeaders_(other)
+      .slice(0, 6)
+      .every((h, i) => head[i] === h) && noRows_()
+  );
+}
+// Lần đổi tên trước dừng giữa chừng: cột "… dùng" còn tiêu đề tạm (xem saveSettings).
+function staleNames_() {
+  return String(vals_(SHEET_ITEMS)[0][5]).indexOf(TEMP_USE) === 0;
+}
+function staleHeaders_() {
+  return staleUse_() || staleHistory_() || staleNames_();
+}
+// Một cột "… dùng" mang tên của người khác: cột vừa bị di chuyển, hoặc tên trong "Cài đặt" bị đổi chỗ bằng tay. App chia
+// tiền theo thứ tự cột, nên không đoán. Tiêu đề không trùng tên ai (tên sửa tay) thì vẫn dùng được.
+function movedUse_() {
+  const heads = names_().map((n) => n + ' dùng');
+  const head = vals_(SHEET_ITEMS)[0]
+    .slice(5, 5 + heads.length)
+    .map(String);
+  return !needsMigration_() && head.some((h, i) => h !== heads[i] && heads.indexOf(h) >= 0);
+}
+function fixHeaders_() {
+  const names = names_();
+  if (staleUse_()) {
+    const s = sheet_(SHEET_ITEMS);
+    const have = useColumns_(s.getRange(1, 6, 1, MAX_PEOPLE).getValues()[0]);
+    const head = useHeaders_(names);
+    while (head.length < have) head.push('');
+    s.getRange(1, 6, 1, head.length).setValues([head]);
+  } else if (staleNames_()) writeUseHeaders_(useHeaders_(names));
+  if (staleHistory_()) {
+    const head = historyHeaders_(unitText_(names.length));
+    sheet_(SHEET_HISTORY).getRange(1, 1, 1, head.length).setValues([head]);
   }
-  c.setup = true;
+  dirty_();
 }
 
 // Kiểm tra dòng tiêu đề của ba trang chính, trên dữ liệu read_ vừa đọc lại, để một cột hay dòng bị chèn tay trong
@@ -833,23 +1045,33 @@ function checkLayout_() {
   checkHistoryLayout_(sheet_(SHEET_HISTORY));
 }
 
-// Cột A1:A10 đọc một lần: nhãn các dòng và nhãn của lần chốt đang ghi.
+// Nhãn các dòng, gồm nhãn của lần chốt đang ghi và nhãn của người thứ 4–6 (nếu sổ có ghi số người).
 function checkSettingsLayout_(s) {
   const labels = vals_(SHEET_SETTINGS).map((r) => r[0]);
-  checkHeaders_(s, SETTINGS_LABELS, labels);
+  const unit = unitText_(peopleCount_());
+  checkHeaders_(s, settingsLabels_(unit), labels);
+  if (labels[10] === COUNT_LABEL) checkHeaders_(s, extraLabels_(unit), labels.slice(10));
   return labels;
 }
 
 function checkItemsLayout_(s) {
   const head = vals_(SHEET_ITEMS)[0];
   checkHeaders_(s, ITEM_HEADERS, head);
-  // Cột F–H là ô "dùng" của người 1–3. Chèn hay xoá một cột sẽ đẩy chúng lệch đi và chia tiền sai: báo lỗi.
-  const use = head.slice(5, 9).map(String);
-  if (!use.slice(0, 3).every((h) => / dùng$/.test(h)) || / dùng$/.test(use[3])) {
+  // Từ cột F, mỗi người đúng một cột "… dùng". Chèn hay xoá một cột sẽ đẩy chúng lệch đi và chia tiền sai: báo lỗi.
+  const people = peopleCount_();
+  if (useColumns_(head.slice(5)) !== people && !staleUse_()) {
     throw new Error(
-      'Cột F–H của trang "' +
+      'Cột F–' +
+        column_(5 + people) +
+        ' của trang "' +
         SHEET_ITEMS +
-        '" phải là 3 cột "… dùng" của 3 người, và cột I không được là cột "… dùng". Có thể vừa có cột bị chèn hoặc xoá: hãy hoàn tác (Ctrl+Z hoặc Lịch sử phiên bản).',
+        '" phải là ' +
+        people +
+        ' cột "… dùng" của ' +
+        people +
+        ' người, và cột ' +
+        column_(6 + people) +
+        ' không được là cột "… dùng". Có thể vừa có cột bị chèn hoặc xoá: hãy hoàn tác (Ctrl+Z hoặc Lịch sử phiên bản).',
     );
   }
   return head;
@@ -857,16 +1079,18 @@ function checkItemsLayout_(s) {
 
 // Cột A–F mỗi lần gọi; cột G khi đọc cả A–H (historyRows_).
 function checkHistoryLayout_(s) {
-  checkHeaders_(s, HISTORY_HEADERS.slice(0, 6), vals_(SHEET_HISTORY)[0]);
+  if (staleHistory_()) return;
+  checkHeaders_(s, historyHeaders_(unitText_(peopleCount_())).slice(0, 6), vals_(SHEET_HISTORY)[0]);
 }
 // Cả cột A–H của "Lịch sử chốt" (chốt sổ, dựng lại trang chi tiêu). Sheet tạo trước khi có cột "Mã lần chốt" chỉ có
 // 7 cột: thêm tiêu đề cột 8.
 function historyRows_() {
   const s = sheet_(SHEET_HISTORY);
   const v = vals_(HISTORY_FULL);
-  checkHeaders_(s, HISTORY_HEADERS.slice(0, 7), v[0]);
+  const head = historyHeaders_(unitText_(peopleCount_()));
+  checkHeaders_(s, head.slice(0, 7), v[0]);
   if (v[0][7] === '') {
-    s.getRange(1, 8).setValue(HISTORY_HEADERS[7]);
+    s.getRange(1, 8).setValue(head[7]);
     dirty_();
   }
   return v.slice(1);
@@ -905,23 +1129,39 @@ function read_(reuse) {
   }
   const sv = vals_(SHEET_SETTINGS).map((r) => r[1]);
   const names = cleanNames_(sv);
-  const step = Number(sv[3]);
-  const carry = [4, 5, 6].map((i) => (typeof sv[i] === 'number' ? sv[i] : NaN));
-  const version = Number(sv[7]) || 0;
-  if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
-  // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100 = 600 phần sáu yên); số lớn hơn là bị sửa tay.
-  if (!validCarry_(carry, names.length)) {
+  if (movedUse_()) {
     throw new Error(
-      'Phần lẻ (B5–B7) ở trang Cài đặt không hợp lệ: phải là 3 số nguyên nhỏ hơn 600 (¥100), tổng bằng 0. Lấy lại số đúng ở cột "Phần lẻ sau" của dòng cuối trang Lịch sử chốt.',
+      'Thứ tự các cột "… dùng" ở trang "' +
+        SHEET_ITEMS +
+        '" không khớp thứ tự tên ở trang "' +
+        SHEET_SETTINGS +
+        '". Nếu vừa di chuyển cột hoặc đổi chỗ tên trong sheet, hãy hoàn tác (Ctrl+Z hoặc Lịch sử phiên bản). Đổi tên thì làm trên trang web.',
     );
   }
-  const all = rows_(SHEET_ITEMS, 8);
+  const step = Number(sv[3]);
+  // Phần lẻ của người 1–3 ở B5–B7, người 4–6 ở B15–B17.
+  const carry = names.map((_, i) => sv[i < 3 ? 4 + i : 11 + i]).map((v) => (typeof v === 'number' ? v : NaN));
+  const version = Number(sv[7]) || 0;
+  if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
+  // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100); số lớn hơn là bị sửa tay.
+  if (!validCarry_(carry, names.length)) {
+    throw new Error(
+      'Phần lẻ (B5–B7' +
+        (names.length > 3 ? ', B15–B' + (11 + names.length) : '') +
+        ') ở trang Cài đặt không hợp lệ: phải là ' +
+        names.length +
+        ' số nguyên nhỏ hơn ' +
+        unit_(names.length) * 100 +
+        ' (¥100), tổng bằng 0. Lấy lại số đúng ở cột "Phần lẻ sau" của dòng cuối trang Lịch sử chốt.',
+    );
+  }
+  const all = rows_(SHEET_ITEMS, 5 + names.length);
   // Dòng gõ tay không có ID thì app không xoá được khi chốt: báo ra thay vì lặng lẽ bỏ qua.
   const badRows = [];
   all.forEach((r, i) => {
     if (r[0] === '' && r.slice(1, 5).some((v) => v !== '')) badRows.push(i + 2);
   });
-  // Cột F–H là "có dùng"; sheet chưa đổi kiểu thì vẫn là "không dùng".
+  // Cột "… dùng" là "có dùng"; sheet chưa đổi kiểu thì vẫn là "không dùng".
   const old = needsMigration_();
   const items = all
     .filter((r) => r[0] !== '')
@@ -962,6 +1202,8 @@ function read_(reuse) {
     history: history,
     historyCount: allHistory.length,
     badRows: badRows,
+    // Còn trống thì đổi được số người.
+    empty: noRows_() && carry.every((c) => c === 0),
   };
 }
 
@@ -973,20 +1215,47 @@ function rows_(name, cols) {
 }
 
 // Mỗi lệnh gọi Google Sheets là một lượt đi về mạng (khoảng 0,1 giây), nên mỗi lần gọi chỉ đọc mỗi trang chính một
-// lần: "Cài đặt" A1:B10, cả trang "Khoản mua" và cả trang "Lịch sử chốt". Mọi chỗ ghi vào sheet đều gọi dirty_()
+// lần: "Cài đặt" A1:B17, cả trang "Khoản mua" và cả trang "Lịch sử chốt". Mọi chỗ ghi vào sheet đều gọi dirty_()
 // ngay sau đó, để lần đọc sau lấy dữ liệu mới.
 // Số cột cố định, để một ô ghi chú ở xa bên phải không làm mỗi lần đọc rộng ra. "Lịch sử chốt" bình thường chỉ đọc
 // A–F; cột G (danh sách món của mỗi lần chốt, tới 49.000 ký tự một ô) và H chỉ đọc khi chốt sổ hay dựng lại trang
 // chi tiêu (HISTORY_FULL), để lượng đọc mỗi lần không tăng theo số lần chốt.
 const HISTORY_FULL = SHEET_HISTORY + ' A–H';
-const VALUE_RANGE = { [SHEET_ITEMS]: 'A1:I', [SHEET_HISTORY]: 'A1:F', [HISTORY_FULL]: 'A1:H' };
+const VALUE_RANGE = { [SHEET_HISTORY]: 'A1:F', [HISTORY_FULL]: 'A1:H' };
+// Chữ của cột thứ n (từ 1).
+function column_(n) {
+  return String.fromCharCode(64 + n);
+}
+// "Khoản mua": đọc thêm một cột sau các cột "… dùng", để phát hiện cột bị chèn. Ai đó có thể đã xoá các cột trống bên
+// phải: khi đó cột này không có trong lưới, và được coi là trống.
+function itemCells_() {
+  const s = sheet_(SHEET_ITEMS);
+  const width = 6 + peopleCount_();
+  try {
+    return s.getRange('A1:' + column_(width)).getValues();
+  } catch (e) {
+    const have = s.getMaxColumns();
+    if (have >= width) throw e;
+    const rows = s.getRange(1, 1, s.getMaxRows(), have).getValues();
+    return rows.map((r) => r.concat(Array(width - have).fill('')));
+  }
+}
+
 function vals_(key) {
   const c = call_ || begin_();
   if (c.vals[key]) return c.vals[key];
-  if (key === SHEET_SETTINGS) return (c.vals[key] = sheet_(key).getRange(1, 1, 10, 2).getValues());
-  const v = sheet_(key === HISTORY_FULL ? SHEET_HISTORY : key)
-    .getRange(VALUE_RANGE[key])
-    .getValues();
+  if (key === SHEET_SETTINGS) {
+    // Đọc tới cuối lưới: trang này có thể đã bị xoá bớt dòng trống, còn chưa tới 17 dòng.
+    const rows = sheet_(key).getRange('A1:B').getValues().slice(0, SETTINGS_ROWS);
+    while (rows.length < SETTINGS_ROWS) rows.push(['', '']);
+    return (c.vals[key] = rows);
+  }
+  const v =
+    key === SHEET_ITEMS
+      ? itemCells_()
+      : sheet_(key === HISTORY_FULL ? SHEET_HISTORY : key)
+          .getRange(VALUE_RANGE[key])
+          .getValues();
   // Đọc tới cuối lưới: bỏ các dòng trống ở cuối (giữ ít nhất dòng tiêu đề), như getLastRow.
   let n = v.length;
   while (n > 1 && v[n - 1].every((x) => x === '')) n--;
@@ -999,8 +1268,26 @@ function dirty_(people) {
   if (people) c.person = null;
 }
 
-// Ghi các món vào cuối "Khoản mua", cùng ngày và người trả.
-function appendItems_(st, date, p, lines) {
+// Mã của một lần bấm lưu, do trang tạo và gửi lại y nguyên khi bấm lưu lại cùng nội dung. Trang cũ không gửi mã.
+function requestKey_(input) {
+  if (!input || input.key === undefined) return '';
+  if (typeof input.key !== 'string' || !/^[0-9a-f]{32}$/.test(input.key)) throw new Error('Mã lần lưu không hợp lệ.');
+  return input.key;
+}
+
+// Lần bấm trước đã ghi được các dòng nhưng trang chỉ nhận lỗi (mất mạng, Google quá giờ): không ghi thêm lần nữa.
+// Vẫn tăng phiên bản, vì lần trước có thể đã dừng trước bước đó.
+function alreadySaved_(st, key) {
+  if (!key) return false;
+  // Có thể vừa bị người khác chốt mất: khi đó mã nằm trong cột JSON của lịch sử.
+  const settled = () => rows_(SHEET_HISTORY, 7).some((r) => String(r[6]).indexOf(key) >= 0);
+  if (!st.items.some((it) => it.id.indexOf(key) === 0) && !settled()) return false;
+  setVersion_(st.version + 1);
+  return true;
+}
+
+// Ghi các món vào cuối "Khoản mua", cùng ngày và người trả. key: mã của lần bấm lưu, dùng làm ID các dòng.
+function appendItems_(st, date, p, lines, key) {
   // Mỗi món thêm chừng 200 ký tự JSON; một món thì giữ đúng giới hạn cũ.
   if (itemsJson_(st.items).length + 200 * (lines.length - 1) > MAX_ITEMS_TEXT) {
     throw new Error(
@@ -1012,14 +1299,16 @@ function appendItems_(st, date, p, lines) {
     const e = itemError_({ p: p, a: l.a }, l.ex.filter((x) => !x).length, st.names.length);
     if (e) throw new Error(e);
   });
-  // Ghi mọi món bằng một lệnh: nếu Google lỗi giữa chừng thì không món nào được ghi, nên bấm lưu lại không bị trùng.
-  const values = lines.map((l) => [Utilities.getUuid(), "'" + date, txt_(l.w), p + 1, l.a].concat(l.ex.map((x) => !x)));
+  // Ghi mọi món bằng một lệnh: nếu Google lỗi ở lệnh này thì không món nào được ghi. Lỗi ở các lệnh sau thì các món đã
+  // được ghi, và lần bấm lưu lại nhận ra chúng nhờ key.
+  const id = (k) => (key ? txt_(lines.length > 1 ? key + '-' + (k + 1) : key) : Utilities.getUuid());
+  const values = lines.map((l, k) => [id(k), "'" + date, txt_(l.w), p + 1, l.a].concat(l.ex.map((x) => !x)));
   const row = s.getLastRow() + 1;
   const missing = row + values.length - 1 - s.getMaxRows();
   if (missing > 0) s.insertRowsAfter(s.getMaxRows(), missing);
   s.getRange(row, 1, values.length, values[0].length).setValues(values);
   dirty_();
-  checkboxes_(row, values.length);
+  checkboxes_(row, values.length, st.names.length);
 }
 
 // Xoá mọi dòng có ID trong ids. Ai đó có thể chèn hoặc xoá dòng ngay trong sheet lúc đang xoá: kiểm tra lại ID
@@ -1081,17 +1370,22 @@ function names_() {
   return cleanNames_(vals_(SHEET_SETTINGS).map((r) => r[1]));
 }
 
-// Tên 3 người từ ô B1–B3. Ô trống thì dùng "Người N". Tên gõ tay dài quá thì báo lỗi rõ ràng, thay vì để
+// Dòng ghi tên người i ở trang Cài đặt: người 1–3 ở dòng 1–3, người 4–6 ở dòng 12–14.
+function nameRow_(i) {
+  return i < 3 ? i + 1 : i + 9;
+}
+
+// Tên mọi người từ trang Cài đặt. Ô trống thì dùng "Người N". Tên gõ tay dài quá thì báo lỗi rõ ràng, thay vì để
 // việc tạo trang "Chi tiêu - <tên>" lỗi mãi ở mọi lần mở app.
 function cleanNames_(cells) {
-  const names = Array.from({ length: PEOPLE }, (_, i) => {
-    const n = String(cells[i] || 'Người ' + (i + 1));
+  const names = Array.from({ length: peopleCount_() }, (_, i) => {
+    const n = String(cells[nameRow_(i) - 1] || 'Người ' + (i + 1));
     if (n.length > MAX_NAME) {
       throw new Error(
         'Tên người ' +
           (i + 1) +
           ' (ô B' +
-          (i + 1) +
+          nameRow_(i) +
           ' trang Cài đặt) dài quá ' +
           MAX_NAME +
           ' ký tự. Sửa ô đó trong sheet cho ngắn lại.',
@@ -1107,16 +1401,16 @@ function useHeaders_(names) {
 }
 
 // Ô đánh dấu chỉ cho các dòng có dữ liệu: đặt cho cả cột sẽ điền FALSE xuống tận cuối sheet.
-function checkboxes_(row, count) {
+function checkboxes_(row, count, people) {
   if (count < 1) return;
   sheet_(SHEET_ITEMS)
-    .getRange(row, 6, count, PEOPLE)
+    .getRange(row, 6, count, people)
     .setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
 }
 
 function needsMigration_() {
   const h = vals_(SHEET_ITEMS)[0].slice(5, 8);
-  return OLD_USE_HEADERS.every((x, i) => h[i] === x);
+  return peopleCount_() === DEFAULT_PEOPLE && OLD_USE_HEADERS.every((x, i) => h[i] === x);
 }
 
 // Đổi cột F–H từ "không dùng" sang "dùng". Tiêu đề và giá trị đã đảo được ghi trong một lệnh,
@@ -1125,7 +1419,7 @@ function needsMigration_() {
 // được ghi lại dưới dạng văn bản, để chữ như "=..." không thành công thức.
 function migrateUseColumns_() {
   const rows = rows_(SHEET_ITEMS, 8);
-  checkboxes_(2, rows.length);
+  checkboxes_(2, rows.length, DEFAULT_PEOPLE);
   const keep = (v) => (typeof v === 'string' && v !== '' ? txt_(v) : v);
   const flipped = rows.map((r) =>
     r.slice(0, 5).some((v) => v !== '')
@@ -1165,7 +1459,7 @@ function pending_() {
   const v = vals_(SHEET_SETTINGS)[9][1];
   if (v === '' || v == null) return null;
   const p = safeJson_(v);
-  if (!validPlan_(p, PEOPLE)) throw planBroken_();
+  if (!validPlan_(p, peopleCount_())) throw planBroken_();
   return p;
 }
 
@@ -1262,10 +1556,11 @@ function finishSettle_(p) {
     dirty_();
   }
   deleteRowsById_(p.ids);
-  // Phần lẻ (dòng 5–7) và phiên bản (dòng 8) ghi cùng một lần.
-  sheet_(SHEET_SETTINGS)
-    .getRange(5, 2, 4, 1)
-    .setValues(p.carry.map((v) => [v]).concat([[p.version]]));
+  // Phần lẻ của người 4–6 (dòng 15–17) ghi trước; phần lẻ của người 1–3 (dòng 5–7) và phiên bản (dòng 8) ghi cùng một
+  // lần. Dừng giữa hai lệnh cũng không sao: kế hoạch vẫn còn, và lần sau ghi lại cả hai trước khi đọc phần lẻ.
+  const ss = sheet_(SHEET_SETTINGS);
+  if (p.carry.length > 3) ss.getRange(15, 2, p.carry.length - 3, 1).setValues(p.carry.slice(3).map((v) => [v]));
+  ss.getRange(5, 2, 4, 1).setValues([0, 1, 2].map((i) => [p.carry[i] || 0]).concat([[p.version]]));
   dirty_();
   // Chạy lại bao nhiêu lần cũng vậy (khối đã có thì bỏ qua); làm trước khi xoá kế hoạch để lần dừng giữa chừng
   // cũng được làm nốt.
@@ -1328,24 +1623,38 @@ function personSheet_(title) {
   return (c.person[title] = st);
 }
 
-// Đổi tên trang theo tên mới. Đổi qua tên tạm trước, để hai người đổi tên cho nhau vẫn được.
-function renamePersonSheets_(oldNames, newNames) {
+// Đổi tên trang theo tên mới, làm hai bước để hai người đổi tên cho nhau vẫn được. Bước 1, trước khi ghi tên mới: chuyển
+// trang của những người đổi tên sang tên tạm. Từ đó dừng ở đâu thì trang của họ cũng là trang thiếu, nên được dựng lại,
+// và không bao giờ có trang mang tên người này mà chứa khoản của người kia.
+function parkPersonSheets_(oldNames, newNames) {
   const ss = ss_();
   const moves = [];
-  newNames.forEach((_, i) => {
-    if (oldNames[i] === newNames[i]) return;
-    const s = ss.getSheetByName(personSheetName_(oldNames[i]));
+  oldNames.forEach((old, i) => {
+    if (i >= newNames.length || old === newNames[i]) return;
+    const s = ss.getSheetByName(personSheetName_(old));
     if (!s || !isOwnPersonSheet_(s)) return;
-    s.setName('~' + Utilities.getUuid());
-    moves.push([s, personSheetName_(newNames[i]), personSheetName_(oldNames[i])]);
-  });
-  // Tên mới đã là trang người dùng tự tạo: trả trang về tên cũ, không để lại trang tạm "~…". Trang web sẽ cảnh báo
-  // về trang trùng tên đó (xem foreignPersonSheets_).
-  moves.forEach(([s, name, old]) => {
-    if (!ss.getSheetByName(name)) s.setName(name);
-    else if (!ss.getSheetByName(old)) s.setName(old);
+    s.setName(PARKED + Utilities.getUuid());
+    moves.push([s, personSheetName_(old)]);
   });
   dirty_(true);
+  return moves;
+}
+
+// Bước 2, sau khi writePersonSheets_ đã dựng lại các trang và đặt tên mới. Trang nào còn mang tên tạm là vì tên mới đã là
+// trang người dùng tự tạo: trả về tên cũ, không để lại trang "~…". Trang web sẽ cảnh báo về trang trùng tên đó (xem
+// foreignPersonSheets_).
+function unparkPersonSheets_(moves) {
+  const ss = ss_();
+  moves.forEach(([s, old]) => {
+    if (s.getName().indexOf(PARKED) === 0 && !ss.getSheetByName(old)) s.setName(old);
+  });
+  dirty_(true);
+}
+
+// Trang còn mang tên tạm (đang đổi tên, hoặc lần đổi tên trước dừng giữa chừng), dùng lại cho người chưa có trang. Nội dung
+// được dựng lại từ đầu, nên không cần biết trước đây nó là của ai.
+function parkedSheet_(ss) {
+  return ss.getSheets().find((s) => s.getName().indexOf(PARKED) === 0 && isOwnPersonSheet_(s));
 }
 
 // Số tiền theo đơn vị unit (xem unit_) dưới dạng chữ, ví dụ 6004 phần sáu → "¥1,000⅔". Phân số không có ký tự riêng
@@ -1440,13 +1749,24 @@ function writePersonSheets_(newId) {
   const names = names_();
   const history = personHistory_();
   const k = newId ? history.findIndex((h) => h.id === newId) : -1;
-  names.forEach((name, i) => {
-    const title = personSheetName_(name);
-    const found = ss.getSheetByName(title);
-    const s = found || newSheet_(ss, title);
+  const todo = names.map((name, i) => [ss.getSheetByName(personSheetName_(name)), i]);
+  // Người chưa có trang làm sau cùng, và trang của họ chỉ mang tên thật khi đã dựng xong: dừng ở đâu thì vẫn còn một
+  // trang thiếu hoặc trống, nên lần gọi sau dựng lại tất cả.
+  todo.sort((a, b) => !a[0] - !b[0]);
+  todo.forEach(([found, i]) => {
+    const title = personSheetName_(names[i]);
+    if (!found) {
+      const parked = parkedSheet_(ss);
+      const s = parked || newSheet_(ss, title);
+      rebuildPersonSheet_(s, personRows_(i, names, history));
+      if (parked) parked.setName(title);
+      return;
+    }
+    const s = found;
     if (!isOwnPersonSheet_(s)) return;
     if (newId && String(s.getRange(1, 1).getValue()) !== '') {
-      const top = String(s.getRange(3, 7).getValue());
+      // Đọc cả cột G thay vì riêng ô G3: trang chưa có lần chốt nào chỉ có 2 dòng, không có ô đó.
+      const top = String((s.getRange('G1:G').getValues()[2] || [''])[0]);
       // Lần chạy lại của cùng một lần chốt: khối đã có.
       if (top === newId) return;
       if (k > 0 && k === history.length - 1 && history[k - 1].id && top === history[k - 1].id) {
@@ -1455,7 +1775,7 @@ function writePersonSheets_(newId) {
       }
     }
     // Trang trống có sẵn (ai đó tự tạo, hoặc lần dựng trước dừng giữa chừng) chưa chắc đã có bảo vệ: đặt khi dựng lại.
-    if (found && !found.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) protect_(found);
+    if (!s.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) protect_(s);
     rebuildPersonSheet_(s, personRows_(i, names, history));
   });
   dirty_(true);
@@ -1477,8 +1797,9 @@ function addPersonBlock_(s, i, names, h) {
   s.getRange(3, 1, n, 6).setValues(b.values);
   s.getRangeList(b.bold.map((r) => 'A' + (r + 2) + ':F' + (r + 2))).setFontWeight('bold');
   s.getRange(b.group[0] + 2, 1, b.group[1], 1).shiftRowGroupDepth(1);
-  const prev = s.getRowGroup(n + 4, 1);
-  if (prev) prev.collapse();
+  // Gập lần chốt trước đó. Google báo lỗi khi hỏi nhóm của một dòng không thuộc nhóm nào (lần chốt đầu tiên, hoặc ai đó
+  // đã bỏ nhóm bằng tay), nên xem độ sâu trước.
+  if (s.getMaxRows() >= n + 4 && s.getRowGroupDepth(n + 4) > 0) s.getRowGroup(n + 4, 1).collapse();
   s.getRange(3, 7).setValue(txt_(h.id));
 }
 
@@ -1504,6 +1825,7 @@ function pack_(st) {
   return {
     names: st.names,
     unit: unit_(st.names.length),
+    canResize: st.empty,
     step: st.step,
     carry: st.carry,
     version: st.version,
@@ -1534,6 +1856,7 @@ function withLock_(fn) {
     const p = pending_();
     if (p) finishSettle_(p);
     if (needsMigration_()) migrateUseColumns_();
+    if (staleHeaders_()) fixHeaders_();
     if (personSheetsMissing_()) writePersonSheets_();
     return fn();
   } finally {
@@ -1548,12 +1871,15 @@ function cleanItem_(input, where) {
   const w = cleanText_(input.w, 100, (where ? where + ': ' : '') + 'Món / nơi mua');
   const p = person_(input.p);
   const a = amount_(input.a);
-  const ex = Array.from({ length: PEOPLE }, (_, i) => !!(input.ex && input.ex[i] === true));
+  const people = peopleCount_();
+  // Trang mở từ trước khi đổi số người: không đoán người mới có dùng hay không.
+  if (Array.isArray(input.ex) && input.ex.length !== people) throw new Error(STALE_PEOPLE);
+  const ex = Array.from({ length: people }, (_, i) => !!(input.ex && input.ex[i] === true));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date))
     ? String(input.date)
     : Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
   const it = { w: w, p: p, a: a, ex: ex, date: date };
-  const e = itemError_(it, ex.filter((x) => !x).length, PEOPLE);
+  const e = itemError_(it, ex.filter((x) => !x).length, people);
   if (e) throw new Error((where ? where + ': ' : '') + e);
   return it;
 }
@@ -1562,7 +1888,7 @@ function cleanPay_(input) {
   if (!input || typeof input !== 'object') throw new Error('Dữ liệu lần chuyển không hợp lệ.');
   const from = person_(input.from),
     to = person_(input.to);
-  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x < PEOPLE) || from === to) {
+  if (![from, to].every((x) => Number.isInteger(x) && x >= 0 && x < peopleCount_()) || from === to) {
     throw new Error('Người chuyển và người nhận phải là hai người khác nhau.');
   }
   const amt = amount_(input.amt);
