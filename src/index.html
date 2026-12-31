@@ -782,20 +782,7 @@
           <details>
             <summary>Cài đặt</summary>
             <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
-              <div class="names">
-                <label
-                  ><span class="lbl">Người 1 <span class="req">*</span></span
-                  ><input type="text" id="s-n0" maxlength="30" required
-                /></label>
-                <label
-                  ><span class="lbl">Người 2 <span class="req">*</span></span
-                  ><input type="text" id="s-n1" maxlength="30" required
-                /></label>
-                <label
-                  ><span class="lbl">Người 3 <span class="req">*</span></span
-                  ><input type="text" id="s-n2" maxlength="30" required
-                /></label>
-              </div>
+              <div class="names" id="s-names"></div>
               <div class="actions"><button id="s-save">Lưu cài đặt</button><span id="s-msg" class="note"></span></div>
             </div>
           </details>
@@ -804,7 +791,19 @@
     </div>
 
     <script>
-      const FR = ['', '⅙', '⅓', '½', '⅔', '⅚'];
+      const FRACTIONS = {
+        '1/6': '⅙',
+        '1/5': '⅕',
+        '1/4': '¼',
+        '1/3': '⅓',
+        '2/5': '⅖',
+        '1/2': '½',
+        '3/5': '⅗',
+        '2/3': '⅔',
+        '3/4': '¾',
+        '4/5': '⅘',
+        '5/6': '⅚',
+      };
       const $ = (id) => document.getElementById(id);
       const esc = (s) =>
         String(s).replace(
@@ -814,12 +813,17 @@
       const yen = (n) => '¥' + Number(n).toLocaleString('en-US');
       // Ô số tiền không hợp lệ (sửa tay) đến trang thành null: hiện ? thay vì ¥0.
       const amt = (n) => (typeof n === 'number' ? yen(n) : '?');
-      function fmt6(u, sign) {
-        const neg = u < 0,
-          a = Math.abs(u),
-          w = Math.floor(a / 6),
-          r = a % 6;
-        return (neg ? '−' : sign && u > 0 ? '+' : '') + '¥' + (w || !r ? w.toLocaleString('en-US') : '') + FR[r];
+      // Số tiền theo đơn vị của sổ (D.unit đơn vị = ¥1). Phân số không có ký tự riêng thì viết rời: "¥12 7/60".
+      // Server có hàm yenShare_ giống hệt.
+      function fmtShare(u, unit, sign) {
+        const a = Math.abs(u),
+          w = Math.floor(a / unit),
+          r = a % unit;
+        const pre = (u < 0 ? '−' : sign && u > 0 ? '+' : '') + '¥';
+        if (!r) return pre + w.toLocaleString('en-US');
+        const gcd = (x, y) => (y ? gcd(y, x % y) : x);
+        const f = r / gcd(r, unit) + '/' + unit / gcd(r, unit);
+        return pre + (w ? w.toLocaleString('en-US') : '') + (FRACTIONS[f] || (w ? ' ' : '') + f);
       }
       function today() {
         const d = new Date();
@@ -879,6 +883,7 @@
         paySaving = false,
         namesDirty = false;
       const nm = (i) => D.names[i];
+      const fmt = (u, sign) => fmtShare(u, D.unit, sign);
 
       async function run(fn, args, msgEl) {
         if (busy) {
@@ -931,7 +936,7 @@
         sel.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
         if (keep !== '') sel.value = keep;
         const useBox = $('f-use'),
-          useKeep = [0, 1, 2].map((i) => $('f-use' + i)?.checked ?? true);
+          useKeep = D.names.map((_, i) => $('f-use' + i)?.checked ?? true);
         useBox.innerHTML = D.names
           .map(
             (n, i) =>
@@ -994,17 +999,17 @@
     <div class="big num">${yen(R.total)}</div><div class="note">${okBuys} khoản${buys.length > okBuys ? ` (chưa tính ${buys.length - okBuys} dòng lỗi)` : ''}</div></div>`;
         $('people').innerHTML =
           totalCard +
-          [0, 1, 2]
-            .map((i) => {
+          D.names
+            .map((_, i) => {
               const r = R.r[i];
               return `<div class="person"><div class="name">${esc(nm(i))}</div>
     <div class="row"><span>Đã trả</span><span class="num">${yen(R.paid[i])}</span></div>
-    <div class="row"><span>Phần phải chịu</span><span class="num">${fmt6(R.owe[i])}</span></div>
+    <div class="row"><span>Phần phải chịu</span><span class="num">${fmt(R.owe[i])}</span></div>
     ${R.sent && R.sent[i] ? `<div class="row"><span>Đã chuyển đi</span><span class="num">${yen(R.sent[i])}</span></div>` : ''}
     ${R.got && R.got[i] ? `<div class="row"><span>Đã nhận</span><span class="num">${yen(R.got[i])}</span></div>` : ''}
-    ${D.carry[i] ? `<div class="row"><span>Phần lẻ lần trước</span><span class="num">${fmt6(D.carry[i], true)}</span></div>` : ''}
+    ${D.carry[i] ? `<div class="row"><span>Phần lẻ lần trước</span><span class="num">${fmt(D.carry[i], true)}</span></div>` : ''}
     <div class="big num ${R.ok && r > 0 ? 'good' : R.ok && r < 0 ? 'bad' : ''}">${!R.ok ? '—' : r > 0 ? 'Được nhận ' + yen(r) : r < 0 ? 'Cần trả ' + yen(-r) : 'Không phải chuyển'}</div>
-    ${R.ok && R.newCarry[i] ? `<div class="carry num">Ghi lại cho lần sau: ${fmt6(R.newCarry[i], true)}</div>` : ''}</div>`;
+    ${R.ok && R.newCarry[i] ? `<div class="carry num">Ghi lại cho lần sau: ${fmt(R.newCarry[i], true)}</div>` : ''}</div>`;
             })
             .join('');
         // transfers
@@ -1044,8 +1049,8 @@
         // detail: mỗi người một danh sách mở/đóng, giữ trạng thái mở khi vẽ lại
         const openDetail = new Set([...$('detail').querySelectorAll('details[open]')].map((el) => el.dataset.i));
         const okList = buys.filter((it) => !errOf(it.id));
-        $('detail').innerHTML = [0, 1, 2]
-          .map((i) => {
+        $('detail').innerHTML = D.names
+          .map((_, i) => {
             const share = new Map(R.detail[i].map((d) => [d.id, d]));
             const rows = okList
               .map((it) => {
@@ -1053,13 +1058,13 @@
                 const users = it.ex.filter((x) => !x).length;
                 return `<div class="dgrid ditem${d ? '' : ' off'}"${d ? '' : ` title="${esc(nm(i))} không dùng"`}><div class="d-w"><div class="t">${esc(it.w)}</div><div class="m">${esc(it.date)}</div></div>
       <div class="d-p" title="Người trả">${esc(nm(it.p) ?? '?')}</div><div class="d-a r num">${amt(it.a)}</div>
-      <div class="d-n r num" title="Số người dùng">÷ ${users}</div><div class="d-s r num">${d ? fmt6(d.sh) : 'không dùng'}</div></div>`;
+      <div class="d-n r num" title="Số người dùng">÷ ${users}</div><div class="d-s r num">${d ? fmt(d.sh) : 'không dùng'}</div></div>`;
               })
               .join('');
-            return `<details class="person-detail" data-i="${i}"${openDetail.has(String(i)) ? ' open' : ''}><summary>${esc(nm(i))} <span class="note">· dùng ${R.detail[i].length}/${okList.length} khoản · phải chịu ${fmt6(R.owe[i])}</span></summary>
+            return `<details class="person-detail" data-i="${i}"${openDetail.has(String(i)) ? ' open' : ''}><summary>${esc(nm(i))} <span class="note">· dùng ${R.detail[i].length}/${okList.length} khoản · phải chịu ${fmt(R.owe[i])}</span></summary>
       ${
         okList.length
-          ? `<div class="dgrid thead"><span>Món / nơi mua</span><span>Ai trả</span><span class="r">Số tiền</span><span class="r">Chia</span><span class="r">Phần của ${esc(nm(i))}</span></div>${rows}<div class="dgrid dtotal"><div class="d-w">Tổng phải chịu</div><div class="d-s r num">${fmt6(R.owe[i])}</div></div>`
+          ? `<div class="dgrid thead"><span>Món / nơi mua</span><span>Ai trả</span><span class="r">Số tiền</span><span class="r">Chia</span><span class="r">Phần của ${esc(nm(i))}</span></div>${rows}<div class="dgrid dtotal"><div class="d-w">Tổng phải chịu</div><div class="d-s r num">${fmt(R.owe[i])}</div></div>`
           : '<p class="note">Chưa có khoản mua nào trong kỳ này.</p>'
       }</details>`;
           })
@@ -1069,7 +1074,7 @@
           ? D.history
               .map(
                 (h) =>
-                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n === null ? '?' : h.n} khoản · tổng ${h.total === null ? '?' : yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt6(v, true)).join(', ')}</div>` : ''}</div>`,
+                  `<div class="hist"><div><strong>${esc(h.d)}</strong> · ${h.n === null ? '?' : h.n} khoản · tổng ${h.total === null ? '?' : yen(h.total)}</div><div>${esc(h.tx)}</div>${Array.isArray(h.carry) ? `<div class="note num">Phần lẻ giữ lại: ${h.carry.map((v, i) => esc(nm(i)) + ' ' + fmt(v, true)).join(', ')}</div>` : ''}</div>`,
               )
               .join('') +
             // Chỉ 3 lần gần nhất; số lần là số do server đếm, không phải chữ từ sheet.
@@ -1087,7 +1092,15 @@
           }),
         );
         // settings: không ghi đè tên đang gõ dở (kể cả ô đã rời khỏi) cho tới khi lưu xong
-        [0, 1, 2].forEach((i) => {
+        if ($('s-names').children.length !== D.names.length) {
+          $('s-names').innerHTML = D.names
+            .map(
+              (_, i) =>
+                `<label><span class="lbl">Người ${i + 1} <span class="req">*</span></span><input type="text" id="s-n${i}" maxlength="30" required></label>`,
+            )
+            .join('');
+        }
+        D.names.forEach((_, i) => {
           const el = $('s-n' + i);
           if (!namesDirty && document.activeElement !== el) el.value = D.names[i];
         });
@@ -1101,7 +1114,7 @@
           tax = taxOf($('f-tax').value),
           off = taxOf($('f-off').value),
           offYen = offYenOf($('f-offy').value),
-          ex = [0, 1, 2].map((i) => !$('f-use' + i).checked);
+          ex = D.names.map((_, i) => !$('f-use' + i).checked);
         $('f-msg').textContent = '';
         $('f-ok').textContent = '';
         $('add-form').classList.add('tried');
@@ -1152,7 +1165,7 @@
           $('f-offy').value = '';
           delete $('f-offy').dataset.edited;
           $('f-total').textContent = '';
-          [0, 1, 2].forEach((i) => ($('f-use' + i).checked = true));
+          D.names.forEach((_, i) => ($('f-use' + i).checked = true));
           $('f-w').focus();
         }
       });
@@ -1200,9 +1213,9 @@
           esc($('r-taxall').value) +
           '"></label>' +
           '<span class="r-use chips">' +
-          [0, 1, 2]
+          D.names
             .map(
-              (i) =>
+              (_, i) =>
                 '<label class="chk"><input type="checkbox" class="r-u" checked><span class="r-nm">' +
                 esc(nm(i)) +
                 '</span></label>',
@@ -1711,25 +1724,23 @@
       };
       $('s-save').onclick = async () => {
         $('s-msg').textContent = '';
-        const names = [0, 1, 2].map((i) => $('s-n' + i).value.trim());
+        const names = D.names.map((_, i) => $('s-n' + i).value.trim());
         if (names.some((n) => !n)) {
-          $('s-msg').textContent = 'Nhập đủ tên 3 người.';
+          $('s-msg').textContent = 'Nhập đủ tên ' + names.length + ' người.';
           $('s-n' + names.findIndex((n) => !n)).focus();
           return;
         }
         const ok = await run('saveSettings', [{ names }], $('s-msg'));
         if (ok) {
           namesDirty = false;
-          [0, 1, 2].forEach((i) => ($('s-n' + i).value = D.names[i]));
+          D.names.forEach((n, i) => ($('s-n' + i).value = n));
           $('s-msg').textContent = 'Đã lưu.';
         }
       };
-      [0, 1, 2].forEach((i) =>
-        $('s-n' + i).addEventListener('input', () => {
-          namesDirty = true;
-          $('s-msg').textContent = '';
-        }),
-      );
+      $('s-names').addEventListener('input', () => {
+        namesDirty = true;
+        $('s-msg').textContent = '';
+      });
       $('reload').onclick = () => load();
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && D && !busy) load(true);

@@ -37,6 +37,15 @@
 - [ ] Existing sheets still load (no layout change, or migration described in Notes)
 - [ ] No spending data, sheet IDs or web app URLs in the diff
 
+<!-- Steps to try this change in a real Apps Script web app, in Vietnamese, collapsed. Use a new test sheet, never the real book. Give made-up inputs and the exact result to expect. If the app doesn't change (docs, CI, tests only), write "Không cần: <lý do>" instead of steps. -->
+
+<details>
+<summary>Cách test thực tế trên Apps Script</summary>
+
+1.
+
+</details>
+
 ## Notes
 
 <!-- Follow-ups, migration steps, or anything the reviewer should know. Optional. -->

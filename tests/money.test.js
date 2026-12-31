@@ -51,7 +51,7 @@ function fresh() {
     app[f] = (...a) => JSON.parse(JSON.stringify(ctx[f](...JSON.parse(JSON.stringify(a)))));
   }
   app.getData();
-  return { app, sheets };
+  return { app, sheets, ctx };
 }
 const shownOf = (d) => ({ step: d.step, transfers: d.result.transfers, newCarry: d.result.newCarry });
 const B = BigInt;
@@ -252,4 +252,97 @@ test('split and settle over many periods always match an exact ledger, to a sixt
       assert.equal(d.carry[0] + d.carry[1] + d.carry[2], 0);
     }
   }
+});
+
+test('the split is exact for any number of people from 1 to 6', () => {
+  seed = 4;
+  const { ctx } = fresh();
+  for (let people = 1; people <= 6; people++) {
+    const U = B(ctx.unit_(people));
+    for (let n = 1n; n <= B(people); n++) assert.equal(U % n, 0n, 'the unit divides by every number of users');
+    const all = [...Array(people).keys()];
+    let carry = all.map(() => 0);
+    const exact = all.map(() => 0n); // owed (+) or owing (−) since the start, less the rounded amounts settled
+    for (let t = 0; t < 600; t++) {
+      const step = pick([1, 10, 100]);
+      const items = [];
+      for (let k = rnd(8); k > 0; k--) {
+        if (people > 1 && rnd(5) === 0) {
+          const from = rnd(people);
+          const to = (from + 1 + rnd(people - 1)) % people;
+          const a = 1 + rnd(50000);
+          const id = `pay:${from + 1}:${to + 1}:${a}:${t}-${k}`;
+          items.push({ id, w: 'x', p: from, a, ex: all.map((i) => i !== to), pay: true });
+          exact[from] += U * B(a);
+          exact[to] -= U * B(a);
+          continue;
+        }
+        const ex = all.map(() => rnd(3) === 0);
+        if (ex.every(Boolean)) ex[rnd(people)] = false;
+        const a = pick([1, 2, 7, 11, 101, 1 + rnd(30000), 1e9]);
+        const p = rnd(people);
+        items.push({ id: `i${t}-${k}`, w: 'x', p, a, ex, pay: false });
+        const users = B(ex.filter((x) => !x).length);
+        exact[p] += U * B(a);
+        ex.forEach((x, i) => {
+          if (!x) exact[i] -= (U * B(a)) / users;
+        });
+      }
+      const R = JSON.parse(JSON.stringify(ctx.compute_({ items, carry, step })));
+      const add = (xs) => xs.reduce((x, y) => x + B(y), 0n);
+      assert.equal(R.ok, true, JSON.stringify(R.errors));
+      assert.equal(R.r.length, people);
+      assert.equal(add(R.owe), U * B(R.total), 'shares add up to what was spent');
+      assert.equal(add(R.r), 0n, 'rounded amounts add up to 0');
+      assert.equal(add(R.newCarry), 0n, 'leftovers add up to 0');
+      const S = U * B(step);
+      const up = [];
+      const left = [];
+      all.forEach((i) => {
+        assert.equal(B(R.net[i]), exact[i], 'balance matches the exact ledger');
+        assert.equal(Math.abs(R.r[i] % step), 0, 'multiple of the step');
+        assert.equal(B(R.newCarry[i]), exact[i] - U * B(R.r[i]), 'leftover is the rest');
+        const low = floorDiv(exact[i], S);
+        left[i] = exact[i] - low * S;
+        up[i] = B(R.r[i]) / B(step) - low;
+        assert.ok(up[i] === 0n || up[i] === 1n, 'rounded down or up by one step');
+      });
+      all.forEach((i) =>
+        all.forEach((j) => {
+          if (up[i] && !up[j]) assert.ok(left[i] > left[j] || (left[i] === left[j] && i < j), 'largest leftovers');
+        }),
+      );
+      const bal = R.r.map(B);
+      R.transfers.forEach((x) => {
+        assert.ok(x.amt > 0 && x.from !== x.to);
+        bal[x.from] += B(x.amt);
+        bal[x.to] -= B(x.amt);
+      });
+      assert.ok(
+        bal.every((b) => b === 0n),
+        'transfers settle the rounded amounts',
+      );
+      assert.ok(R.transfers.length <= people - 1, 'at most one transfer fewer than people');
+      assert.equal(ctx.validCarry_(R.newCarry, people), true);
+      all.forEach((i) => (exact[i] -= U * B(R.r[i])));
+      carry = R.newCarry;
+    }
+  }
+  assert.throws(() => ctx.unit_(0));
+  assert.throws(() => ctx.unit_(7));
+});
+
+test('a transfer naming someone who is not in the book is an error', () => {
+  const { ctx } = fresh();
+  const pay = { id: 'pay:4:1:500:x', w: 'x', p: 3, a: 500, pay: true };
+  const run = (n) =>
+    ctx.compute_({
+      items: [{ ...pay, ex: [...Array(n).keys()].map((i) => i !== 0) }],
+      carry: Array(n).fill(0),
+      step: 1,
+    });
+  assert.equal(run(3).ok, false);
+  assert.deepEqual([...run(3).sent], [0, 0, 0]);
+  assert.equal(run(4).ok, true);
+  assert.deepEqual([...run(4).sent], [0, 0, 0, 500]);
 });
