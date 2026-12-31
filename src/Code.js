@@ -149,7 +149,8 @@ function addItem(input) {
   return withLock_(() => {
     const st = read_();
     const key = requestKey_(input);
-    if (alreadySaved_(st, key)) return pack_(read_());
+    if (alreadySaved_(st, key, input.retry === true)) return pack_(read_());
+    sameNames_(st, input.names);
     const it = discount_(cleanItem_(input), input.off, input.offYen, '');
     const tax = taxRate_(input && input.tax);
     const lines = tax ? receiptLines_([{ w: it.w, a: it.a, rate: tax, ex: it.ex }], {}) : [it];
@@ -169,7 +170,8 @@ function addReceipt(input) {
       throw new Error('Dữ liệu hoá đơn không hợp lệ.');
     }
     const key = requestKey_(input);
-    if (alreadySaved_(st, key)) return pack_(read_());
+    if (alreadySaved_(st, key, input.retry === true)) return pack_(read_());
+    sameNames_(st, input.names);
     if (input.lines.length < 1 || input.lines.length > MAX_RECEIPT_LINES) {
       throw new Error('Hoá đơn phải có từ 1 đến ' + MAX_RECEIPT_LINES + ' món.');
     }
@@ -259,9 +261,9 @@ function photoQuota_() {
     if (recent.length >= max) {
       const wait = Math.ceil((recent[recent.length - max] + secs - now) / 60);
       throw new Error(
-        'Bạn đã đọc ' +
+        'Bạn đã bấm đọc ảnh ' +
           max +
-          ' ảnh trong ' +
+          ' lần (kể cả lần bị lỗi) trong ' +
           (secs >= 3600 ? secs / 3600 + ' giờ' : secs / 60 + ' phút') +
           ' qua. Thử lại sau khoảng ' +
           (wait > 90 ? Math.ceil(wait / 60) + ' giờ' : wait + ' phút') +
@@ -471,9 +473,12 @@ function saveSettings(input) {
       throw new Error('Số người phải từ ' + MIN_PEOPLE + ' đến ' + MAX_PEOPLE + '.');
     }
     const resized = people !== st.names.length;
-    if (given.length !== people || (resized && Number(input.version) !== st.version)) throw new Error(STALE_PEOPLE);
+    if (given.length !== people) throw new Error(STALE_PEOPLE);
     if (resized && !st.empty) {
       throw new Error('Chỉ đổi được số người khi sổ còn trống (chưa có khoản mua, lần chuyển hay lần chốt nào).');
+    }
+    if (resized && Number(input.version) !== st.version) {
+      throw new Error('Sổ vừa có người thay đổi. Bấm Tải lại, xem lại số người và tên rồi lưu lại.');
     }
     const names = Array.from({ length: people }, (_, i) => cleanText_(given[i], MAX_NAME, 'Tên người ' + (i + 1)));
     // Trang web chỉ đổi tên; bước làm tròn sửa ở trang Cài đặt trong sheet (ô B4), không gửi thì giữ nguyên.
@@ -483,6 +488,8 @@ function saveSettings(input) {
     if (new Set(names.map((n) => n.toLowerCase())).size < names.length) {
       throw new Error('Tên ' + names.length + ' người phải khác nhau, để không nhầm người chuyển và người nhận.');
     }
+    if (names.some((n) => n.indexOf(TEMP_USE) === 0))
+      throw new Error('Tên không được bắt đầu bằng "' + TEMP_USE + '".');
     if (OLD_USE_HEADERS.every((h, i) => names[i] + ' dùng' === h)) {
       throw new Error('Bộ tên này trùng tiêu đề cột kiểu cũ. Hãy đặt tên khác.');
     }
@@ -495,12 +502,11 @@ function saveSettings(input) {
     if (names.some((n, i) => n !== st.names[i])) {
       // Mỗi bước dừng giữa chừng đều được lần gọi sau làm nốt: trang chi tiêu đang mang tên tạm là trang thiếu và được
       // dựng lại; tiêu đề tạm được thay bằng tên trong "Cài đặt" (staleNames_).
-      const moves = parkPersonSheets_(st.names, names);
+      parkPersonSheets_(st.names, names);
       writeUseHeaders_(names.map((_, i) => TEMP_USE + (i + 1) + ') dùng'));
       writeNames_(names, step);
       writeUseHeaders_(useHeaders_(names));
       writePersonSheets_();
-      unparkPersonSheets_(moves);
     } else {
       writeNames_(names, step);
       writeUseHeaders_(useHeaders_(names));
@@ -865,11 +871,12 @@ function setup_() {
     if (name !== SHEET_SETTINGS) s.setFrozenRows(1);
     dirty_();
   };
-  // Sổ đã dùng (đã chốt, hoặc đã ghi ít nhất một lần) mà mất một trang chính (thường là bị đổi tên): đừng tạo trang mới,
+  // Sổ đã dùng (có khoản mua hay lần chốt, hoặc đã ghi ít nhất một lần) mà mất một trang chính (thường là bị đổi tên): đừng tạo trang mới,
   // vì sẽ mất phần lẻ, các khoản chưa chốt hoặc lịch sử.
   if (isNew(SHEET_SETTINGS)) {
-    const hist0 = sheet_(SHEET_HISTORY);
-    if (hist0 && hist0.getLastRow() > 1) throw lost(SHEET_SETTINGS);
+    if ([SHEET_ITEMS, SHEET_HISTORY].some((name) => sheet_(name) && sheet_(name).getLastRow() > 1)) {
+      throw lost(SHEET_SETTINGS);
+    }
     make(SHEET_SETTINGS, settingsRows_(['Tôi', 'Bạn A', 'Bạn B'], 1, 0).slice(0, 10));
   } else {
     const settings = sheet_(SHEET_SETTINGS);
@@ -966,12 +973,11 @@ function resize_(st, names, step) {
   }
   const missing = SETTINGS_ROWS - s.getMaxRows();
   if (missing > 0) s.insertRowsAfter(s.getMaxRows(), missing);
-  const moves = parkPersonSheets_(st.names, names);
+  parkPersonSheets_(st.names, names);
   s.getRange(1, 1, SETTINGS_ROWS, 2).setValues(settingsRows_(names, step, st.version + 1));
   dirty_();
   fixHeaders_();
   writePersonSheets_();
-  unparkPersonSheets_(moves);
   protectSheets_();
 }
 
@@ -1143,6 +1149,12 @@ function read_(reuse) {
   const carry = names.map((_, i) => sv[i < 3 ? 4 + i : 11 + i]).map((v) => (typeof v === 'number' ? v : NaN));
   const version = Number(sv[7]) || 0;
   if (!STEPS.includes(step)) throw new Error('Ô "Chuyển tiền tròn đến" ở trang Cài đặt phải là 1, 10 hoặc 100.');
+  // App luôn ghi đủ tên và phần lẻ của mọi người: người thứ 4 trở đi mà còn thiếu cả hai là do số ở B11 bị sửa tay.
+  if (names.some((_, i) => i > 2 && sv[8 + i] === '' && sv[11 + i] === '')) {
+    throw new Error(
+      'Số người ở ô B11 trang Cài đặt nhiều hơn số người có tên trong trang đó. Sửa lại số cũ bằng Lịch sử phiên bản của Google Sheets, rồi đổi số người trên trang web.',
+    );
+  }
   // Phần lẻ luôn nhỏ hơn một bước làm tròn lớn nhất (¥100); số lớn hơn là bị sửa tay.
   if (!validCarry_(carry, names.length)) {
     throw new Error(
@@ -1277,13 +1289,24 @@ function requestKey_(input) {
 
 // Lần bấm trước đã ghi được các dòng nhưng trang chỉ nhận lỗi (mất mạng, Google quá giờ): không ghi thêm lần nữa.
 // Vẫn tăng phiên bản, vì lần trước có thể đã dừng trước bước đó.
-function alreadySaved_(st, key) {
+// retry: trang đang gửi lại mã của lần trước. Chỉ khi đó mới tìm trong lịch sử, vì phải đọc cả cột G.
+function alreadySaved_(st, key, retry) {
   if (!key) return false;
   // Có thể vừa bị người khác chốt mất: khi đó mã nằm trong cột JSON của lịch sử.
-  const settled = () => rows_(SHEET_HISTORY, 7).some((r) => String(r[6]).indexOf(key) >= 0);
+  const settled = () => retry && rows_(SHEET_HISTORY, 7).some((r) => String(r[6]).indexOf(key) >= 0);
   if (!st.items.some((it) => it.id.indexOf(key) === 0) && !settled()) return false;
   setVersion_(st.version + 1);
   return true;
+}
+
+// Trang gửi người trả và người dùng theo số thứ tự, kèm các tên đang hiện (names). Tên trong sổ đã đổi sau khi trang tải
+// thì số đó có thể là người khác: từ chối thay vì ghi nhầm người. Không gửi names thì bỏ qua.
+function sameNames_(st, names) {
+  if (names === undefined) return;
+  if (Array.isArray(names) && names.length !== st.names.length) throw new Error(STALE_PEOPLE);
+  if (!Array.isArray(names) || st.names.some((n, i) => n !== names[i])) {
+    throw new Error('Tên người trong sổ vừa thay đổi. Xem lại ai trả và ai dùng rồi bấm lưu lại.');
+  }
 }
 
 // Ghi các món vào cuối "Khoản mua", cùng ngày và người trả. key: mã của lần bấm lưu, dùng làm ID các dòng.
@@ -1623,38 +1646,49 @@ function personSheet_(title) {
   return (c.person[title] = st);
 }
 
-// Đổi tên trang theo tên mới, làm hai bước để hai người đổi tên cho nhau vẫn được. Bước 1, trước khi ghi tên mới: chuyển
-// trang của những người đổi tên sang tên tạm. Từ đó dừng ở đâu thì trang của họ cũng là trang thiếu, nên được dựng lại,
-// và không bao giờ có trang mang tên người này mà chứa khoản của người kia.
+// Đổi tên người, làm hai bước để hai người đổi tên cho nhau vẫn được. Bước 1, trước khi ghi tên mới: chuyển sang tên tạm
+// trang của những người đổi tên, và cả trang app đã tạo mà đang mang sẵn một tên mới (của người đã bị bớt, hay của người
+// đang đổi sang tên khác). Từ đó mỗi tên mới là một trang thiếu, nên dừng ở đâu thì lần gọi sau cũng dựng lại đủ các
+// trang, và không bao giờ có trang mang tên người này mà chứa khoản của người kia.
 function parkPersonSheets_(oldNames, newNames) {
-  const ss = ss_();
-  const moves = [];
-  oldNames.forEach((old, i) => {
-    if (i >= newNames.length || old === newNames[i]) return;
-    const s = ss.getSheetByName(personSheetName_(old));
-    if (!s || !isOwnPersonSheet_(s)) return;
-    s.setName(PARKED + Utilities.getUuid());
-    moves.push([s, personSheetName_(old)]);
-  });
-  dirty_(true);
-  return moves;
-}
-
-// Bước 2, sau khi writePersonSheets_ đã dựng lại các trang và đặt tên mới. Trang nào còn mang tên tạm là vì tên mới đã là
-// trang người dùng tự tạo: trả về tên cũ, không để lại trang "~…". Trang web sẽ cảnh báo về trang trùng tên đó (xem
-// foreignPersonSheets_).
-function unparkPersonSheets_(moves) {
-  const ss = ss_();
-  moves.forEach(([s, old]) => {
-    if (s.getName().indexOf(PARKED) === 0 && !ss.getSheetByName(old)) s.setName(old);
-  });
+  const same = (s) => s.getName().toLowerCase();
+  const changed = newNames.map((n, i) => (n === oldNames[i] ? '' : personSheetName_(n))).filter(Boolean);
+  const from = oldNames.map((n, i) => (i < newNames.length && n !== newNames[i] ? personSheetName_(n) : ''));
+  const all = ss_().getSheets();
+  // Tên mới đã là trang người dùng tự tạo thì app không ghi vào đó: trang cũ của người này giữ nguyên tên.
+  const foreign = (title) => all.some((s) => same(s) === title.toLowerCase() && !isOwnPersonSheet_(s));
+  const targets = changed.filter((title) => !foreign(title)).map((title) => title.toLowerCase());
+  const leaving = from.filter((title, i) => title && !foreign(personSheetName_(newNames[i])));
+  all
+    .filter((s) => leaving.indexOf(s.getName()) >= 0 || targets.indexOf(same(s)) >= 0)
+    .filter(isOwnPersonSheet_)
+    .forEach((s) => s.setName(PARKED + Utilities.getUuid()));
   dirty_(true);
 }
 
-// Trang còn mang tên tạm (đang đổi tên, hoặc lần đổi tên trước dừng giữa chừng), dùng lại cho người chưa có trang. Nội dung
-// được dựng lại từ đầu, nên không cần biết trước đây nó là của ai.
-function parkedSheet_(ss) {
-  return ss.getSheets().find((s) => s.getName().indexOf(PARKED) === 0 && isOwnPersonSheet_(s));
+// Bước 2, đầu writePersonSheets_ (kể cả khi lần đổi tên trước dừng giữa chừng): chọn trang mang tên tạm cho từng người
+// chưa có trang, ưu tiên trang vốn của tên đó, rồi trang trống. Nội dung sẽ được dựng lại từ đầu. Trang còn thừa lấy lại
+// tên cũ, đọc từ ô A1, trước khi trang thiếu cuối cùng được đặt tên: nhờ vậy không trang "~…" nào bị bỏ quên.
+function unparkPersonSheets_(ss, missing) {
+  const all = ss.getSheets();
+  const parked = all
+    .filter((s) => s.getName().indexOf(PARKED) === 0 && isOwnPersonSheet_(s))
+    .map((s) => ({ s: s, name: String(s.getRange(1, 1).getValue()).slice(PERSON_MARK.length) }));
+  const take = (test) => {
+    const k = parked.findIndex(test);
+    return k < 0 ? null : parked.splice(k, 1)[0].s;
+  };
+  const picked = missing.map((n) => take((x) => x.name.toLowerCase() === n.toLowerCase()));
+  missing.forEach((_, i) => (picked[i] = picked[i] || take((x) => !x.name) || take(() => true)));
+  const used = all.map((s) => s.getName().toLowerCase());
+  parked.forEach(({ s, name }) => {
+    const title = personSheetName_(name);
+    // Ô A1 bị sửa tay, hoặc ai đó vừa tạo trang cùng tên: để nguyên tên tạm.
+    if (!name || name.length > MAX_NAME || used.indexOf(title.toLowerCase()) >= 0) return;
+    s.setName(title);
+    used.push(title.toLowerCase());
+  });
+  return picked;
 }
 
 // Số tiền theo đơn vị unit (xem unit_) dưới dạng chữ, ví dụ 6004 phần sáu → "¥1,000⅔". Phân số không có ký tự riêng
@@ -1750,13 +1784,15 @@ function writePersonSheets_(newId) {
   const history = personHistory_();
   const k = newId ? history.findIndex((h) => h.id === newId) : -1;
   const todo = names.map((name, i) => [ss.getSheetByName(personSheetName_(name)), i]);
+  const missing = todo.filter(([found]) => !found).map(([, i]) => names[i]);
+  const reuse = missing.length ? unparkPersonSheets_(ss, missing) : [];
   // Người chưa có trang làm sau cùng, và trang của họ chỉ mang tên thật khi đã dựng xong: dừng ở đâu thì vẫn còn một
   // trang thiếu hoặc trống, nên lần gọi sau dựng lại tất cả.
   todo.sort((a, b) => !a[0] - !b[0]);
   todo.forEach(([found, i]) => {
     const title = personSheetName_(names[i]);
     if (!found) {
-      const parked = parkedSheet_(ss);
+      const parked = reuse[missing.indexOf(names[i])];
       const s = parked || newSheet_(ss, title);
       rebuildPersonSheet_(s, personRows_(i, names, history));
       if (parked) parked.setName(title);
