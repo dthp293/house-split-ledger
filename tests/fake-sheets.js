@@ -8,6 +8,9 @@ const cell = (v) => (v === undefined || v === null ? '' : v);
 function write(v) {
   if (typeof v === 'string' && v.startsWith("'")) return v.slice(1);
   if (typeof v === 'string' && /^[=+\-@]/.test(v)) throw new Error('would run as a formula: ' + v);
+  if (typeof v === 'string' && /^\s*([\d.,/:\s-]*\d[\d.,/:\s-]*%?|true|false)\s*$/i.test(v)) {
+    throw new Error('Sheets would turn this text into a number, date or checkbox: ' + v);
+  }
   return cell(v);
 }
 
@@ -17,6 +20,7 @@ class FakeSheet {
     this.rows = [];
     this.failDeleteAfter = Infinity; // simulate Google stopping the script during a settle
     this.maxRows = 1000; // rows in the grid, like a new Google Sheet
+    this.maxColumns = 26;
     this.frozen = 0;
     this.checkboxRows = new Set(); // rows of columns F–H that got checkbox validation
     this.boldRows = new Set();
@@ -26,7 +30,7 @@ class FakeSheet {
     return this.maxRows;
   }
   getMaxColumns() {
-    return 26;
+    return this.maxColumns;
   }
   getFrozenRows() {
     return this.frozen;
@@ -40,6 +44,10 @@ class FakeSheet {
     this.groups.forEach((g) => {
       if (g.start > after) g.start += n;
     });
+  }
+  insertColumnsAfter(after, n) {
+    assert.equal(after, this.maxColumns, 'the app only adds columns at the right edge');
+    this.maxColumns += n;
   }
   hideColumns(c) {
     this.hidden = c;
@@ -57,10 +65,15 @@ class FakeSheet {
       assert.ok(m, 'unsupported A1 range ' + r);
       const col = (x) => x.charCodeAt(0) - 64;
       const top = Number(m[2]);
-      return this.getRange(top, col(m[1]), (m[4] ? Number(m[4]) : this.maxRows) - top + 1, col(m[3]) - col(m[1]) + 1);
+      // Worked out here rather than by calling getRange again, which would count as two calls.
+      [r, c, nr, nc] = [top, col(m[1]), (m[4] ? Number(m[4]) : this.maxRows) - top + 1, col(m[3]) - col(m[1]) + 1];
     }
     const rows = this.rows;
     const sheet = this;
+    // Stricter than Sheets may be: the app must not count on reading cells that don't exist.
+    if (r - 1 + nr > this.maxRows || c - 1 + nc > this.maxColumns) {
+      throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+    }
     return {
       getValues() {
         const out = [];
@@ -100,7 +113,9 @@ class FakeSheet {
       setDataValidation(rule) {
         if (sheet.failValidation) throw new Error('Exceeded maximum execution time');
         assert.equal(rule, 'checkbox');
-        assert.deepEqual([c, nc], [6, 3]);
+        // Exactly the columns headed "… dùng".
+        const use = rows[0].slice(5).findIndex((h) => !/ (không )?dùng$/.test(String(cell(h))));
+        assert.deepEqual([c, nc], [6, use < 0 ? rows[0].length - 5 : use]);
         for (let i = 0; i < nr; i++) sheet.checkboxRows.add(r + i);
       },
     };
@@ -139,10 +154,19 @@ class FakeSheet {
   collapseAllRowGroups() {
     this.groups.forEach((g) => (g.collapsed = true));
   }
+  groupAt(row) {
+    if (row > this.maxRows) throw new Error('Those rows are out of bounds.');
+    return this.groups.find((x) => x.start <= row && row < x.start + x.n);
+  }
+  getRowGroupDepth(row) {
+    return this.groupAt(row) ? 1 : 0;
+  }
+  // Like Sheets: asking for a group that isn't there is an error.
   getRowGroup(row, depth) {
     assert.equal(depth, 1);
-    const g = this.groups.find((x) => x.start <= row && row < x.start + x.n);
-    return g ? { expand: () => (g.collapsed = false), collapse: () => (g.collapsed = true) } : null;
+    const g = this.groupAt(row);
+    if (!g) throw new Error('A row group does not exist at row ' + row + '.');
+    return { expand: () => (g.collapsed = false), collapse: () => (g.collapsed = true) };
   }
   // Only whole rows such as 'A3:F3' are used by the app.
   getRangeList(a1s) {

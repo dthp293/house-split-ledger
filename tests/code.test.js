@@ -30,6 +30,7 @@ function beforeEachReset() {
   let uid = 0;
   const spreadsheet = {
     getSheetByName: (n) => sheets[n] || null,
+    getSheets: () => Object.values(sheets),
     insertSheet: (n) => {
       assert.ok(!sheets[n], 'a sheet named ' + n + ' already exists');
       sheets[n] = new FakeSheet(n);
@@ -159,7 +160,10 @@ test('rejects invalid items', () => {
     item(0, 100, undefined, ''),
     item(0, 100, undefined, 'x'.repeat(101)),
   ];
-  for (const b of bad) assert.throws(() => app.addItem(b));
+  for (const b of bad) {
+    // Refused by a check of the app, not by a crash.
+    assert.throws(() => app.addItem(b), /không hợp lệ|bắt buộc|phải|Nhập|dài quá|ít nhất|quá/, JSON.stringify(b));
+  }
   assert.equal(app.getData().items.length, 0);
 });
 
@@ -886,8 +890,8 @@ test('amounts sent as arrays or other non-text values are refused', () => {
 
 test('deleting with a blank or missing ID is refused and leaves hand-typed rows alone', () => {
   addSample();
-  sheets['Khoản mua'].appendRow(['', '2026-12-02', 'Gõ tay', 0, 500, true, true, true]);
-  sheets['Khoản mua'].appendRow(['', '2026-12-02', 'Gõ tay 2', 1, 300, true, true, true]);
+  sheets['Khoản mua'].appendRow(['', "'2026-12-02", 'Gõ tay', 0, 500, true, true, true]);
+  sheets['Khoản mua'].appendRow(['', "'2026-12-02", 'Gõ tay 2', 1, 300, true, true, true]);
   const before = app.getData();
   for (const id of ['', '   ', null, undefined, 0]) {
     assert.throws(() => app.deleteItem(id), /Thiếu ID/);
@@ -1033,7 +1037,7 @@ test('someone without access to the sheet never takes the write lock', () => {
 
 test('a pasted plan with an empty ID never deletes rows typed by hand without an ID', () => {
   app.getData();
-  sheets['Khoản mua'].appendRow(['', '2026-12-02', 'Gõ tay', 1, 500, true, true, true]);
+  sheets['Khoản mua'].appendRow(['', "'2026-12-02", 'Gõ tay', 1, 500, true, true, true]);
   const settings = sheets['Cài đặt'];
   const version = Number(settings.rows[7][1]);
   settings.rows[9][1] = JSON.stringify({
@@ -1495,6 +1499,7 @@ test('a receipt photo is sent to Gemini with the key in a header and comes back 
       { w: '洗剤', a: '438', off: '', offYen: '' },
     ],
     warnings: ['Gemini ghi chú (chưa kiểm tra): クーポン -50'],
+    left: [5, 39],
   });
   assert.equal(rowsOf(), before); // nothing is written until the receipt is saved
   assert.equal(fetches.length, 1);
@@ -1541,7 +1546,7 @@ test('what Gemini reads is checked: bad lines are left out with a warning', () =
   assert.deepEqual(r.warnings, [
     'Bỏ qua dòng 1 vì không đọc được tên hoặc giá.',
     'Bỏ qua dòng 2 vì không đọc được tên hoặc giá.',
-    'Món "' + 'B'.repeat(100) + '": tiền giảm không nhỏ hơn giá, đã bỏ.',
+    'Dòng 3 trên ảnh: tiền giảm không nhỏ hơn giá, đã bỏ phần giảm.',
     'Bỏ qua dòng 6 vì không đọc được tên hoặc giá.',
   ]);
 });
@@ -1568,7 +1573,7 @@ test('a 100% discount read from a photo is left out with a warning, since it cou
     r.lines.map((l) => l.off),
     ['', '99'],
   );
-  assert.deepEqual(r.warnings, ['Món "A": giảm 100% không hợp lệ, đã bỏ.']);
+  assert.deepEqual(r.warnings, ['Dòng 1 trên ảnh: giảm 100% không hợp lệ, đã bỏ phần giảm.']);
 });
 
 test('a long receipt fills only the first 30 lines and says so', () => {
@@ -1603,7 +1608,11 @@ test('reading a photo is refused without a key, with a bad photo or model, and G
   for (const [code, msg] of cases) {
     cache.clear(); // stay under the per-person photo limit
     gemini = () => [code, '{"error":{"message":"secret detail"}}'];
-    assert.throws(() => app.readReceipt(photo), msg, String(code));
+    assert.throws(
+      () => app.readReceipt(photo),
+      (e) => msg.test(e.message) && !/secret detail/.test(e.message),
+      String(code),
+    );
   }
 });
 
@@ -1694,11 +1703,7 @@ test("everyone, the sheet's editors included, can read only a few photos in a ro
   assert.equal(fetches.length, 7);
   // A bad photo is refused before it counts.
   assert.throws(() => app.readReceipt({ type: 'image/gif', data: 'aGVsbG8=' }), /Ảnh không hợp lệ/);
-  const counts = [...cache.entries()].filter(([k]) => k.startsWith('photo:user-b:600:'));
-  assert.deepEqual(
-    counts.map(([, v]) => v),
-    ['1'],
-  );
+  assert.equal(JSON.parse(cache.get('photo:user-b')).length, 1);
 });
 
 test('reading a photo first reads the sheet, so people the sheet is not shared with cannot use the key', () => {
@@ -1775,8 +1780,8 @@ test('a spending sheet deleted by hand is made again, protected, on the next wri
 });
 
 test('a main sheet made again by the app is protected too', () => {
-  app.addItem(item(0, 100));
-  delete sheets['Lịch sử chốt']; // nothing settled yet, so the app may make it again
+  app.getData();
+  delete sheets['Lịch sử chốt']; // the book has never been written to, so the app may make it again
   app.addItem(item(0, 100));
   assert.equal(sheets['Lịch sử chốt'].protections.length, 1);
 });
@@ -1983,4 +1988,329 @@ test('the page gets only the three latest settles, newest first, and how many th
     [400, 300, 200],
   );
   assert.equal(d.historyCount, 4);
+});
+
+const KEY = '0123456789abcdef0123456789abcdef';
+
+test('saving again after an error that hid a saved row does not add it twice', () => {
+  app.addItem({ ...item(0, 100), key: KEY });
+  let d = app.addItem({ ...item(0, 100), key: KEY });
+  assert.equal(d.items.length, 1);
+  assert.equal(d.items[0].id, KEY);
+  // The same purchase saved on purpose has its own key.
+  d = app.addItem({ ...item(0, 100), key: 'f'.repeat(32) });
+  assert.equal(d.items.length, 2);
+
+  const receipt = {
+    date: '2026-12-01',
+    p: 0,
+    lines: ['a', 'b'].map((w) => ({ w, a: 50, tax: 0, ex: [false, false, false] })),
+    taxes: {},
+    key: 'a'.repeat(32),
+  };
+  app.addReceipt(receipt);
+  d = app.addReceipt(receipt);
+  assert.equal(d.items.length, 4);
+  assert.deepEqual(
+    d.items.slice(2).map((it) => it.id),
+    ['a'.repeat(32) + '-1', 'a'.repeat(32) + '-2'],
+  );
+  // Settled by someone else in between: still not added again.
+  settleAll(d);
+  d = app.addReceipt(receipt);
+  assert.equal(d.items.length, 0);
+});
+
+test('a write stopped right after the rows were added is recognised on the next try', () => {
+  app.getData();
+  const s = sheets['Cài đặt'];
+  const real = s.getRange;
+  s.getRange = function (r, ...a) {
+    if (r === 8 && a[0] === 2) throw new Error('Exceeded maximum execution time'); // the data version
+    return real.call(this, r, ...a);
+  };
+  assert.throws(() => app.addItem({ ...item(0, 100), key: KEY }), /maximum execution time/);
+  s.getRange = real;
+  const before = app.getData();
+  assert.equal(before.items.length, 1);
+  const d = app.addItem({ ...item(0, 100), key: KEY });
+  assert.equal(d.items.length, 1);
+  assert.ok(d.version > before.version, 'pages opened before see that the data changed');
+});
+
+test('a key that is not 32 hex characters is refused, so it can never look like a transfer', () => {
+  for (const key of ['pay:0:1:100:x', '', 'A'.repeat(32), KEY + '0', 5, null, [KEY], '=1']) {
+    assert.throws(() => app.addItem({ ...item(0, 100), key }), /Mã lần lưu không hợp lệ/, String(key));
+  }
+  assert.equal(app.getData().items.length, 0);
+});
+
+test('a renamed main sheet is reported in a used book instead of starting an empty one', () => {
+  for (const name of ['Lịch sử chốt', 'Khoản mua']) {
+    beforeEachReset();
+    app.addItem(item(0, 100));
+    const s = sheets[name];
+    s.setName(name + ' cũ');
+    assert.throws(() => app.getData(), new RegExp('Không thấy trang "' + name + '"'));
+    assert.throws(() => app.addItem(item(0, 100)), /Không thấy trang/);
+    assert.ok(!sheets[name]);
+    s.setName(name);
+    assert.equal(app.getData().items.length, 1);
+  }
+});
+
+test('a first run stopped at any point is finished by the next one', () => {
+  app.addItem(item(0, 100));
+  const want = Object.keys(sheets).sort();
+  for (let stop = 1; stop < 40; stop++) {
+    beforeEachReset();
+    let left = stop;
+    const real = FakeSheet.prototype.getRange;
+    FakeSheet.prototype.getRange = function (...a) {
+      const range = real.apply(this, a);
+      const set = range.setValues;
+      range.setValues = function (v) {
+        if (--left < 0) throw new Error('Exceeded maximum execution time');
+        return set.call(this, v);
+      };
+      return range;
+    };
+    try {
+      app.getData();
+    } catch (e) {
+      assert.match(e.message, /maximum execution time/);
+    } finally {
+      FakeSheet.prototype.getRange = real;
+    }
+    const d = app.addItem(item(0, 100));
+    assert.equal(d.items.length, 1);
+    assert.deepEqual(Object.keys(sheets).sort(), want, 'stopped after ' + stop);
+  }
+});
+
+test('use columns moved by hand, or names swapped in the settings sheet, are reported instead of splitting wrongly', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  app.addItem(item(0, 100, [false, true, true]));
+  const rows = sheets['Khoản mua'].rows;
+  const swap = () => rows.forEach((r) => ([r[5], r[6]] = [r[6], r[5]]));
+  swap();
+  assert.throws(() => app.getData(), /Thứ tự các cột/);
+  assert.throws(() => app.addItem(item(0, 100)), /Thứ tự các cột/);
+  swap();
+  const s = sheets['Cài đặt'].rows;
+  [s[0][1], s[1][1]] = [s[1][1], s[0][1]];
+  assert.throws(() => app.getData(), /Thứ tự các cột/);
+  [s[0][1], s[1][1]] = [s[1][1], s[0][1]];
+  // One name changed by hand is not an order: the app keeps working.
+  s[0][1] = 'An Mới';
+  assert.deepEqual(app.getData().items[0].ex, [false, true, true]);
+});
+
+test("swapping two names stopped at any write never leaves a sheet with the other person's purchases", () => {
+  const setup = () => {
+    beforeEachReset();
+    app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+    app.addItem(item(0, 90, [true, true, false], 'Chỉ Chi'));
+    settleAll(app.addItem(item(0, 300, [false, true, true], 'Chỉ An')));
+  };
+  setup();
+  app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
+  const want = JSON.stringify(['An', 'Bình', 'Chi'].map((n) => sheets['Chi tiêu - ' + n].rows));
+  let stopped = 0;
+  for (let stop = 0; stop < 60; stop++) {
+    setup();
+    let left = stop;
+    let hit = false;
+    const real = FakeSheet.prototype.getRange;
+    const realName = FakeSheet.prototype.setName;
+    const realClear = FakeSheet.prototype.clear;
+    const tick = () => {
+      if (--left < 0) {
+        hit = true;
+        throw new Error('Exceeded maximum execution time');
+      }
+    };
+    FakeSheet.prototype.getRange = function (...a) {
+      const range = real.apply(this, a);
+      const set = range.setValues;
+      range.setValues = function (v) {
+        tick();
+        return set.call(this, v);
+      };
+      return range;
+    };
+    FakeSheet.prototype.setName = function (n) {
+      tick();
+      return realName.call(this, n);
+    };
+    FakeSheet.prototype.clear = function () {
+      tick();
+      return realClear.call(this);
+    };
+    try {
+      app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
+    } catch (e) {
+      assert.match(e.message, /maximum execution time/);
+    } finally {
+      FakeSheet.prototype.getRange = real;
+      FakeSheet.prototype.setName = realName;
+      FakeSheet.prototype.clear = realClear;
+    }
+    if (hit) stopped++;
+    const names = app.getData().names;
+    assert.ok(['An,Bình,Chi', 'Bình,An,Chi'].includes(names.join()), names.join());
+    assert.deepEqual(
+      sheets['Khoản mua'].rows[0].slice(5),
+      names.map((n) => n + ' dùng'),
+      'headers follow the names, stop ' + stop,
+    );
+    // The first call that takes the lock finishes the job, without saving the names again.
+    app.addItem(item(0, 100));
+    const sheet = (n) => sheets['Chi tiêu - ' + n].rows;
+    names.forEach((n, i) => {
+      assert.equal(sheet(n)[0][0], 'Chi tiêu của ' + n, 'title, stop ' + stop);
+      assert.equal(JSON.stringify(sheet(n)).includes('Chỉ An'), i === 0, 'purchases, stop ' + stop);
+      const row = sheet(n).find((r) => r[1] === 'Chỉ Chi');
+      assert.equal(row && row[2], i === 2 ? names[0] : undefined, 'payer in a sheet not renamed, stop ' + stop);
+    });
+    app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
+    assert.equal(
+      JSON.stringify(['An', 'Bình', 'Chi'].map((n) => sheets['Chi tiêu - ' + n].rows)),
+      want,
+      'stop ' + stop,
+    );
+    assert.deepEqual(
+      Object.keys(sheets).filter((n) => n.startsWith('~')),
+      [],
+      'no temporary sheet is left, stop ' + stop,
+    );
+  }
+  assert.ok(stopped > 8, 'the loop really stopped the save midway');
+});
+
+test('a spending sheet whose row groups were removed by hand still gets the next settlement', () => {
+  settleAll(app.addItem(item(0, 300)));
+  // The stand-in throws, like Sheets, when asked for the group of a row that has none.
+  sheets['Chi tiêu - Tôi'].groups = [];
+  const d = settleAll(app.addItem(item(0, 600)));
+  assert.equal(d.historyCount, 2);
+  assert.equal(sheets['Chi tiêu - Tôi'].groups.length, 1);
+});
+
+test('the photo limits slide with the clock and the page is told how many reads are left', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  gemini = geminiSays({ lines: [{ name: 'A', price: 100 }] });
+  let now = 1_800_000_000_000;
+  vm.runInContext('Date', ctx).now = () => now;
+  const minutes = (n) => (now += n * 60000);
+  assert.deepEqual(app.readReceipt(photo).left, [5, 39]);
+  minutes(9);
+  for (let k = 0; k < 5; k++) app.readReceipt(photo);
+  assert.throws(() => app.readReceipt(photo), /6 ảnh trong 10 phút qua\. Thử lại sau khoảng 1 phút/);
+  minutes(1);
+  assert.deepEqual(app.readReceipt(photo).left, [0, 33]); // the first read is now over 10 minutes old
+  assert.throws(() => app.readReceipt(photo), /Thử lại sau khoảng 9 phút/);
+  minutes(10);
+  let reads = 7;
+  while (reads < 40) {
+    minutes(2);
+    app.readReceipt(photo);
+    reads++;
+  }
+  minutes(20);
+  assert.throws(() => app.readReceipt(photo), /40 ảnh trong 6 giờ qua\. Thử lại sau khoảng \d giờ/);
+  assert.equal(fetches.length, 40);
+  minutes(360);
+  assert.deepEqual(app.readReceipt(photo).left, [5, 39]);
+  assert.equal(JSON.parse(cache.get('photo:user-a')).length, 1, 'old reads are forgotten');
+});
+
+test('a quota error that is not about the free tier warns that the key may cost money', () => {
+  app.getData();
+  props.GEMINI_API_KEY = 'k';
+  const quota = (...ids) => ({
+    error: { message: 'secret detail', details: [{}, null, { violations: ids.map((quotaId) => ({ quotaId })) }] },
+  });
+  const free = 'GenerateRequestsPerDayPerProjectPerModel-FreeTier';
+  const paid = 'GenerateRequestsPerMinutePerProjectPerModel';
+  const cases = [
+    [quota(free), false],
+    [quota(free, paid), false],
+    [quota(paid), true],
+    [quota(), false],
+    [{ error: { message: 'Your project has exceeded its monthly spending cap.' } }, true],
+    [{}, false],
+    [null, false],
+    ['x', false],
+  ];
+  for (const [body, isPaid] of cases) {
+    cache.clear();
+    gemini = () => [429, JSON.stringify(body)];
+    assert.throws(
+      () => app.readReceipt(photo),
+      (e) => /có thể bị tính tiền/.test(e.message) === isPaid && !/secret/.test(e.message),
+      JSON.stringify(body),
+    );
+  }
+});
+
+test('the Gemini key is only ever in the request header', () => {
+  app.getData();
+  const secret = 'AIza-very-distinct-key';
+  props.GEMINI_API_KEY = secret;
+  const seen = [];
+  for (const answer of [
+    geminiSays({ lines: [{ name: 'A', price: 100 }] }),
+    () => [200, 'not json'],
+    () => [400, '{"error":{"message":"API key not valid: ' + secret + '"}}'],
+    () => [403, secret],
+    () => [429, secret],
+    () => [500, secret],
+  ]) {
+    cache.clear();
+    gemini = answer;
+    try {
+      seen.push(JSON.stringify(app.readReceipt(photo)));
+    } catch (e) {
+      seen.push(e.message);
+    }
+  }
+  fetches.forEach((f) => {
+    assert.equal(f.opt.headers['x-goog-api-key'], secret);
+    seen.push(f.url, f.opt.payload);
+  });
+  const everything = [
+    ...seen,
+    ...logs,
+    JSON.stringify([...cache]),
+    JSON.stringify(Object.values(sheets).map((s) => s.rows)),
+  ];
+  assert.ok(!everything.join('\n').includes(secret));
+});
+
+test('only a rounding step of 1, 10 or 100 is saved or used', () => {
+  for (const step of [0, 5, 7, 1000, '', 'x', null, -1]) {
+    assert.throws(() => app.saveSettings({ names: ['A', 'B', 'C'], step }), /Bước làm tròn/, String(step));
+  }
+  assert.equal(app.getData().step, 1);
+  sheets['Cài đặt'].rows[3][1] = 7;
+  assert.throws(() => app.getData(), /Chuyển tiền tròn đến/);
+});
+
+test('history items edited by hand never break a spending sheet or add wrong shares', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  settleAll(app.addItem(item(0, 300, undefined, 'Gạo')));
+  const row = sheets['Lịch sử chốt'].rows[1];
+  const good = JSON.parse(row[6])[0];
+  const bad = [null, 5, {}, { ...good, ex: 'x' }, { ...good, a: '300' }, { ...good, a: -3 }, { ...good, a: 1.5 }];
+  bad.push({ ...good, ex: [false, false, false, false] });
+  row[6] = JSON.stringify([...bad, good]);
+  app.saveSettings({ names: ['An', 'Bình', 'Chi 2'] });
+  const rows = personRows('An');
+  assert.equal(rows.filter((r) => r[1] === 'Gạo').length, 1);
+  assert.equal(rows[2][5], '¥100');
+  row[6] = '[broken';
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
+  assert.ok(personRows('An').some((r) => /Không đọc được danh sách/.test(r[1])));
 });

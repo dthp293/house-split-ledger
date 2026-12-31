@@ -17,6 +17,7 @@ function server() {
   let uid = 0;
   const spreadsheet = {
     getSheetByName: (n) => sheets[n] || null,
+    getSheets: () => Object.values(sheets),
     insertSheet: (n) => {
       sheets[n] = new FakeSheet(n);
       sheets[n].book = sheets;
@@ -316,4 +317,346 @@ test('page: people, ticks and name fields follow the number of people the server
   await page.until(() => sent.length === 2, 'the names to be sent');
   assert.deepEqual([...sent[1].names], ['A', 'B', 'C', 'Đ', '<b>E</b>']);
   assert.deepEqual(page.errors, []);
+});
+
+test('page: the number of people is chosen while the book is empty, then locked', async () => {
+  const page = await openPage();
+  const count = page.$('s-count');
+  const choose = (n) => {
+    count.value = String(n);
+    count.dispatchEvent(new page.w.Event('change', { bubbles: true }));
+  };
+  const fields = () => page.all('#s-names input');
+  assert.equal(count.value, '3');
+  assert.equal(count.disabled, false);
+  page.click(page.$('r-open'));
+  choose(6);
+  assert.equal(fields().length, 6);
+  assert.deepEqual(
+    fields().map((x) => x.value),
+    ['Tôi', 'Bạn A', 'Bạn B', '', '', ''],
+  );
+  page.click(page.$('s-save'));
+  assert.equal(page.$('s-msg').textContent, 'Nhập đủ tên 6 người.');
+  // A reload keeps the choice and the names being typed.
+  ['D', 'E', 'F'].forEach((x, i) => page.type(fields()[3 + i], x));
+  page.click(page.$('reload'));
+  await new Promise((r) => page.w.setTimeout(r, 30));
+  assert.equal(count.value, '6');
+  assert.equal(fields()[5].value, 'F');
+  page.click(page.$('s-save'));
+  await page.until(() => page.$('s-msg').textContent === 'Đã lưu.', 'the settings to be saved');
+  assert.equal(page.all('#f-use input').length, 6);
+  assert.equal(page.all('#people .person:not(.total)').length, 6);
+  assert.equal(page.all('#r-lines .r-u').length, 6, 'the open receipt gets the new people');
+  page.type(page.$('f-w'), 'Gạo');
+  page.type(page.$('f-a'), '1000');
+  page.click(page.$('f-submit'));
+  await page.until(() => count.disabled, 'the number to lock');
+  assert.match(page.$('s-count-note').textContent, /khi sổ còn trống/);
+  assert.match(page.$('people').textContent, /¥166⅔/);
+  assert.deepEqual(page.sheets['Khoản mua'].rows[1].slice(5), [true, true, true, true, true, true]);
+  assert.deepEqual(page.errors, []);
+});
+
+test('page: an unsaved number is dropped when someone else starts using the book', async () => {
+  let server;
+  const page = await openPage({}, (ctx) => (server = ctx));
+  const count = page.$('s-count');
+  count.value = '5';
+  count.dispatchEvent(new page.w.Event('change', { bubbles: true }));
+  server.addItem({ date: '2026-12-01', w: 'x', p: 0, a: 100, ex: [false, false, false] });
+  page.click(page.$('reload'));
+  await page.until(() => count.disabled, 'the reload');
+  assert.equal(count.value, '3');
+  assert.equal(page.all('#s-names input').length, 3);
+  assert.match(page.$('s-msg').textContent, /Sổ vừa thay đổi/);
+});
+
+const add = (page, w, a) => {
+  page.type(page.$('f-w'), w);
+  page.type(page.$('f-a'), a);
+  page.click(page.$('f-submit'));
+};
+const rowCount = (page) => page.sheets['Khoản mua'].rows.length - 1;
+
+test('page: text from the sheet is shown as text everywhere, never as HTML', async () => {
+  let server;
+  const page = await openPage({}, (ctx) => (server = ctx));
+  const bad = (k) => `<img src=x onerror=alert(${k})>"'`.slice(0, 30);
+  const d = server.saveSettings({ names: [bad(1), bad(2), bad(3)] });
+  assert.equal(d.names.length, 3);
+  server.addItem({ date: '2026-12-01', w: '<b id="pwn">x</b>', p: 0, a: 300, ex: [false, false, false] });
+  const cells = page.sheets['Khoản mua'].rows;
+  const id = `"><i id="pwn"></i>'`;
+  cells.push([id, '<u id="pwn">', '<s id="pwn">', 9, 100, true, true, true]);
+  cells.push(['pay:0:1:<i id="pwn">', '<u id="pwn">', '<s id="pwn">', 1, 100, false, true, false]);
+  page.sheets['Lịch sử chốt'].rows.push(['<i id="pwn">', 1, 100, '<i id="pwn">', '', '[0,0,0]', '[]', 'x']);
+  page.click(page.$('reload'));
+  await page.until(() => page.all('#items .item').length === 2, 'the rows');
+  page.click(page.$('settle'));
+  assert.equal(page.$('pwn'), null);
+  assert.equal(page.all('img').length, 0);
+  assert.match(page.$('history').textContent, /<i id="pwn">/);
+  // The ID survives the trip through the attribute, so the right row is deleted.
+  page.click(page.all('#items [data-del]').find((b) => b.dataset.del === id));
+  page.click(page.$('items').querySelector('[data-del-yes]'));
+  await page.until(() => !cells.some((r) => r[0] === id), 'the row to be deleted');
+  assert.deepEqual(page.errors, []);
+});
+
+test('page: an error after the row was saved does not lead to a second row', async () => {
+  let lose = true;
+  const page = await openPage({}, (ctx) => {
+    for (const fn of ['addItem', 'addReceipt']) {
+      const real = ctx[fn];
+      ctx[fn] = (x) => {
+        const d = real(x);
+        if (lose) throw new Error('Mất kết nối');
+        return d;
+      };
+    }
+  });
+  add(page, 'Gạo', '1000');
+  await page.until(() => !page.$('f-submit').disabled, 'the save to end');
+  // The reload finds the row, so the page treats it as saved.
+  assert.equal(rowCount(page), 1);
+  assert.equal(page.$('f-msg').textContent, '');
+  assert.equal(page.$('f-w').value, '');
+  // The same purchase again, on purpose, is a new row.
+  lose = false;
+  add(page, 'Gạo', '1000');
+  await page.until(() => rowCount(page) === 2 && !page.$('f-submit').disabled, 'the second purchase');
+
+  lose = true;
+  page.click(page.$('r-open'));
+  page.type(page.all('#r-lines .r-w')[0], 'Sữa');
+  page.type(page.all('#r-lines .r-a')[0], '200');
+  page.click(page.$('r-submit'));
+  await page.until(() => page.$('receipt-form').hidden, 'the receipt form to close');
+  assert.equal(rowCount(page), 3);
+});
+
+test('page: when the reload after an error fails too, saving again sends the same key', async () => {
+  let down = false;
+  const keys = [];
+  const page = await openPage({}, (ctx) => {
+    const add0 = ctx.addItem;
+    const get0 = ctx.getData;
+    ctx.addItem = (x) => {
+      keys.push(x.key);
+      const d = add0(x);
+      if (down) throw new Error('Mất kết nối');
+      return d;
+    };
+    ctx.getData = () => {
+      if (down) throw new Error('Mất kết nối');
+      return get0();
+    };
+  });
+  down = true;
+  add(page, 'Gạo', '1000');
+  await page.until(() => !page.$('f-submit').disabled, 'the save to end');
+  assert.equal(page.$('f-msg').textContent, 'Mất kết nối');
+  assert.equal(page.$('f-w').value, 'Gạo');
+  down = false;
+  page.click(page.$('f-submit'));
+  await page.until(() => page.$('f-w').value === '', 'the retry');
+  assert.equal(rowCount(page), 1);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  assert.match(keys[0], /^[0-9a-f]{32}$/);
+  assert.equal(page.$('top-err').hidden, true, 'the old loading error is gone');
+});
+
+test('page: the next purchase typed while one is being saved is kept', async () => {
+  const hold = { addItem: [] };
+  const page = await openPage(hold);
+  add(page, 'Gạo', '1000');
+  await page.until(() => hold.addItem.length, 'the save to start');
+  page.type(page.$('f-w'), 'Trứng');
+  page.type(page.$('f-a'), '250');
+  hold.addItem.shift()();
+  await page.until(() => !page.$('f-submit').disabled, 'the save to end');
+  assert.equal(page.$('f-w').value, 'Trứng');
+  assert.equal(page.$('f-a').value, '250');
+  assert.equal(rowCount(page), 1);
+});
+
+test('page: a discount in yen typed without a percentage stays when the price is corrected', async () => {
+  const page = await openPage();
+  page.type(page.$('f-a'), '1000');
+  page.type(page.$('f-offy'), '50');
+  page.type(page.$('f-a'), '1200');
+  assert.equal(page.$('f-offy').value, '50');
+  page.type(page.$('f-off'), '10');
+  assert.equal(page.$('f-offy').value, '120');
+  page.type(page.$('f-offy'), '99');
+  page.type(page.$('f-a'), '1500');
+  assert.equal(page.$('f-offy').value, '150', 'counted again from 10%');
+  page.click(page.$('r-open'));
+  const cell = (c) => page.$('r-lines').querySelector(c);
+  page.type(cell('.r-a'), '500');
+  page.type(cell('.r-oy'), '30');
+  page.type(cell('.r-a'), '600');
+  assert.equal(cell('.r-oy').value, '30');
+});
+
+test('page: ticks of an open receipt stay with their person when the number of people grows', async () => {
+  let server;
+  const page = await openPage({}, (ctx) => (server = ctx));
+  page.click(page.$('r-open'));
+  page.all('#r-lines .r-u')[1].checked = false;
+  const d = server.getData();
+  server.saveSettings({ names: ['A', 'B', 'C', 'D'], people: 4, version: d.version });
+  page.click(page.$('reload'));
+  await page.until(() => page.all('#r-lines .r-u').length === 4, 'the new person');
+  assert.deepEqual(
+    page.all('#r-lines .r-u').map((c) => c.checked),
+    [true, false, true, true],
+  );
+});
+
+test('page: choosing fewer people and then more again keeps the names', async () => {
+  const page = await openPage();
+  const choose = (n) => {
+    page.$('s-count').value = String(n);
+    page.$('s-count').dispatchEvent(new page.w.Event('change', { bubbles: true }));
+  };
+  choose(2);
+  choose(3);
+  assert.deepEqual(
+    page.all('#s-names input').map((x) => x.value),
+    ['Tôi', 'Bạn A', 'Bạn B'],
+  );
+});
+
+test('page: keyboard focus follows a purchase from delete to confirm and back', async () => {
+  const page = await openPage();
+  add(page, 'Gạo', '1000');
+  await page.until(() => page.all('#items [data-del]').length === 1, 'the purchase');
+  const focus = () => page.w.document.activeElement;
+  page.all('#items [data-del]')[0].focus();
+  page.click(focus());
+  assert.ok(focus().dataset.delYes, 'the confirm button');
+  page.$('items').querySelector('[data-del-no]').focus();
+  page.click(focus());
+  assert.ok(focus().dataset.del, 'the delete button');
+});
+
+test('page: the default date follows the day while the tab stays open, unless it was changed', async () => {
+  const page = await openPage();
+  const RealDate = page.w.Date;
+  const show = () => page.w.document.dispatchEvent(new page.w.Event('visibilitychange'));
+  Object.defineProperty(page.w.document, 'visibilityState', { value: 'visible', configurable: true });
+  const setDay = (iso) => {
+    page.w.Date = class extends RealDate {
+      constructor(...a) {
+        super(...(a.length ? a : [iso + 'T12:00:00']));
+      }
+    };
+  };
+  setDay('2027-03-04');
+  show();
+  assert.equal(page.$('f-date').value, '2027-03-04');
+  page.$('f-date').value = '2027-03-01';
+  setDay('2027-03-05');
+  show();
+  assert.equal(page.$('f-date').value, '2027-03-01');
+});
+
+test('page: the photo part says where photos go, how many can be read and when it costs money', async () => {
+  const page = await openPage();
+  page.click(page.$('r-open'));
+  const code = CODE.match(/PHOTO_LIMITS = \[\s*\[(\d+), ([\d* ]+)\],\s*\[(\d+), ([\d* ]+)\]/);
+  const num = (x) => x.split('*').reduce((p, v) => p * Number(v), 1);
+  const text = page.$('r-photo-info').textContent.replace(/\s+/g, ' ');
+  assert.ok(
+    text.includes(`${code[1]} ảnh trong ${num(code[2]) / 60} phút và ${code[3]} ảnh trong ${num(code[4]) / 3600} giờ`),
+  );
+  assert.match(text, /Gemini \(Google\)/);
+  assert.match(page.$('r-photo-cost').textContent.replace(/\s+/g, ' '), /có thể bị tính tiền/);
+  // Choosing a photo: jsdom has no canvas, so stand in for the drawing.
+  page.w.createImageBitmap = async () => ({ width: 10, height: 10 });
+  page.w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+  page.w.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/jpeg;base64,AAAA';
+  Object.defineProperty(page.$('r-photo'), 'files', { value: [new page.w.File(['x'], 'a.jpg')] });
+  page.$('r-photo').dispatchEvent(new page.w.Event('change'));
+  await page.until(() => /Đã điền 2 món/.test(page.$('r-photo-msg').textContent), 'the photo');
+  assert.match(page.$('r-photo-msg').textContent, /còn đọc được 5 ảnh trong 10 phút này và 39 ảnh trong 6 giờ/);
+  assert.ok(page.$('r-photo-info').textContent && !page.$('r-photo-cost').hidden, 'both notes stay');
+});
+
+test('page: buttons that could close a form are off while its write is running', async () => {
+  const hold = { addReceipt: [], markPaid: [], settle: [] };
+  const page = await openPage(hold);
+  page.click(page.$('r-open'));
+  page.type(page.all('#r-lines .r-w')[0], 'Sữa');
+  page.type(page.all('#r-lines .r-a')[0], '300');
+  page.click(page.$('r-submit'));
+  await page.until(() => hold.addReceipt.length, 'the receipt to be sent');
+  assert.equal(page.$('receipt-form').inert, true);
+  hold.addReceipt.shift()();
+  await page.until(() => page.$('receipt-form').hidden, 'the receipt');
+  assert.equal(page.$('receipt-form').inert, false);
+
+  // An empty amount marks the form; opening it again starts clean.
+  page.click(page.$('pay-other'));
+  page.click(page.$('p-submit'));
+  assert.ok(page.$('pay-form').classList.contains('tried'));
+  page.click(page.$('p-cancel'));
+  while (page.all('#tx [data-pay]').length) {
+    const left = page.all('#tx [data-pay]').length;
+    page.click(page.all('#tx [data-pay]')[0]);
+    assert.ok(!page.$('pay-form').classList.contains('tried'));
+    page.click(page.$('p-submit'));
+    await page.until(() => hold.markPaid.length, 'the transfer to be sent');
+    assert.equal(page.$('p-cancel').disabled, true);
+    hold.markPaid.shift()();
+    await page.until(
+      () => page.all('#tx [data-pay]').length === left - 1 && !page.$('p-cancel').disabled,
+      'the transfer',
+    );
+  }
+  page.click(page.$('settle'));
+  page.click(page.$('confirm-yes'));
+  await page.until(() => hold.settle.length, 'the settle to be sent');
+  assert.equal(page.$('confirm-no').disabled, true);
+  hold.settle.shift()();
+  await page.until(() => /Đã chốt sổ/.test(page.$('settle-msg').textContent), 'the settle');
+  assert.equal(page.$('confirm-no').disabled, false);
+  assert.deepEqual(page.errors, []);
+});
+
+test('page: a loading error goes away after the next automatic reload, the error of a write does not', async () => {
+  let down = false;
+  const page = await openPage({}, (ctx) => {
+    const real = ctx.getData;
+    ctx.getData = () => {
+      if (down) throw new Error('Mất kết nối');
+      return real();
+    };
+    ctx.deleteItem = () => {
+      throw new Error('Không xoá được');
+    };
+  });
+  Object.defineProperty(page.w.document, 'visibilityState', { value: 'visible', configurable: true });
+  const back = () => page.w.document.dispatchEvent(new page.w.Event('visibilitychange'));
+  const wait = () => new Promise((r) => page.w.setTimeout(r, 30));
+  down = true;
+  back();
+  await page.until(() => !page.$('top-err').hidden, 'the error');
+  down = false;
+  back();
+  await page.until(() => page.$('top-err').hidden, 'the error to go away');
+  add(page, 'Gạo', '1000');
+  await page.until(() => page.all('#items [data-del]').length === 1, 'the purchase');
+  page.w.HTMLElement.prototype.scrollIntoView = () => {};
+  page.click(page.all('#items [data-del]')[0]);
+  page.click(page.$('items').querySelector('[data-del-yes]'));
+  await wait();
+  back();
+  await wait();
+  assert.equal(page.$('top-err').hidden, false);
+  assert.equal(page.$('top-err').textContent, 'Không xoá được');
 });

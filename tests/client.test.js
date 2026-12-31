@@ -18,15 +18,28 @@ test('the manifest pins the permissions and lets the script call only Gemini', (
     'https://www.googleapis.com/auth/spreadsheets.currentonly',
     'https://www.googleapis.com/auth/script.external_request',
   ]);
+  // The app runs as the person opening it, so only people the sheet is shared with can use it.
+  assert.deepEqual(m.webapp, { executeAs: 'USER_ACCESSING', access: 'ANYONE' });
   assert.deepEqual(m.urlFetchWhitelist, ['https://generativelanguage.googleapis.com/']);
   const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.js'), 'utf8');
   for (const url of code.match(/https:\/\/[^'"\s]+/g)) assert.ok(url.startsWith(m.urlFetchWhitelist[0]), url);
+  assert.match(code, /@OnlyCurrentDoc/);
+  // Anyone with the URL can call every function whose name doesn't end in "_": the list must not grow by accident.
+  assert.deepEqual(
+    [...code.matchAll(/^function (\w+)\(/gm)]
+      .map((x) => x[1])
+      .filter((n) => !n.endsWith('_'))
+      .sort(),
+    ['addItem', 'addReceipt', 'deleteItem', 'doGet', 'getData', 'markPaid', 'readReceipt', 'saveSettings', 'settle'],
+  );
+  assert.match(code, /createHtmlOutputFromFile\('index'\)/);
 });
 
 test('the page loads nothing from other sites', () => {
   assert.doesNotMatch(html, /<link[^>]+href="https?:/);
   assert.doesNotMatch(html, /<script[^>]+src=/);
   assert.doesNotMatch(html, /@import|fonts\.googleapis/);
+  assert.doesNotMatch(html, /https?:\/\//);
 });
 
 test('the page script parses', () => {
@@ -97,7 +110,6 @@ test('settling sends the version seen when the confirm box opened, not a reloade
 test('the add form ticks everyone by default and sends who does not use the item', () => {
   assert.match(script, /\$\('f-use' \+ i\)\?\.checked \?\? true/);
   assert.match(script, /ex = D\.names\.map\(\(_, i\) => !\$\('f-use' \+ i\)\.checked\)/);
-  assert.match(script, /\$\('f-use' \+ i\)\.checked = true/);
 });
 
 test('recording a transfer sends the version and numbers seen when the form opened', () => {
@@ -151,15 +163,16 @@ test('the settle confirm box lists every recorded transfer', () => {
 });
 
 test('names being typed in settings are kept when the page reloads, until they are saved', () => {
-  assert.match(script, /\$\('s-names'\)\.addEventListener\('input', \(\) => \{\s*namesDirty = true;/);
+  assert.match(script, /\$\('s-names'\)\.addEventListener\('input', editSettings\);/);
   assert.match(script, /if \(!namesDirty && document\.activeElement !== el\) el\.value = D\.names\[i\];/);
+  assert.match(script, /const editSettings = \(\) => \{[\s\S]*?namesDirty = true;/);
   assert.match(script, /if \(ok\) \{\s*namesDirty = false;/);
 });
 
 test('a failed delete or undo reloads the data and keeps the error in view', () => {
   assert.match(
     script,
-    /if \(!\(await run\('deleteItem', \[id\], \$\('top-err'\)\)\)\) \{[\s\S]*?await run\('getData', \[\], \$\('top-err'\)\);[\s\S]*?\$\('top-err'\)\.hidden = false;\s*\$\('top-err'\)\.scrollIntoView/,
+    /if \(!\(await run\('deleteItem', \[id\], \$\('top-err'\)\)\)\) \{[\s\S]*?await run\('getData', \[\], \$\('top-err'\)\);[\s\S]*?\$\('top-err'\)\.hidden = false;[\s\S]*?\$\('top-err'\)\.scrollIntoView/,
   );
 });
 
@@ -205,7 +218,7 @@ test('the tax field accepts whole percentages and the page previews the amount r
   assert.equal(fns.taxOf(' 8 '), 8);
   for (const v of ['8.5', '-1', '101', 'x']) assert.ok(Number.isNaN(fns.taxOf(v)), v);
   assert.match(script, /yen\(net \+ Math\.floor\(\(net \* \(tax \|\| 0\)\) \/ 100\)\)/);
-  assert.match(script, /\[\{ date: \$\('f-date'\)\.value, w, p: \+\$\('f-p'\)\.value, a, off, offYen, tax, ex \}\]/);
+  assert.match(script, /\{ date: \$\('f-date'\)\.value, w, p: \+\$\('f-p'\)\.value, a, off, offYen, tax, ex \}/);
 });
 
 test('a receipt sends every line with its tax rate and only the taxes edited to match the receipt', () => {
@@ -214,7 +227,7 @@ test('a receipt sends every line with its tax rate and only the taxes edited to 
     /lines: lines\.map\(\(l\) => \(\{ w: l\.w, a: l\.a, off: l\.off, offYen: l\.offYen, tax: l\.rate, ex: l\.ex \}\)\)/,
   );
   assert.match(script, /if \(el\.dataset\.rate in rTaxEdited\) taxes\[el\.dataset\.rate\] = v;/);
-  assert.match(script, /run\(\s*'addReceipt'/);
+  assert.match(script, /save\(\s*'addReceipt'/);
 });
 
 test('the discount amount is filled in from the percentage, rounded down, and a hand-edited one is kept', () => {

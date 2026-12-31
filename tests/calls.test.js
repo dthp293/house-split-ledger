@@ -72,6 +72,7 @@ const sheets = {};
 let uid = 0;
 const spreadsheet = {
   getSheetByName: (n) => (hit(), sheets[n] || null),
+  getSheets: () => (hit(), Object.values(sheets)),
   insertSheet: (n) => {
     hit();
     writes++;
@@ -152,7 +153,7 @@ test('loading the page reads each sheet once', () => {
   // 3 main sheets, A1 of the 3 spending sheets, and "Cài đặt" again to see whether anyone wrote meanwhile.
   assert.equal(reads, 7);
   // Column G of the history holds every settled item (up to 49,000 characters a settle): not read just to load.
-  assert.deepEqual(ranges, ['Khoản mua!A1:I', 'Lịch sử chốt!A1:F']);
+  assert.deepEqual(ranges, ['Cài đặt!A1:B', 'Khoản mua!A1:I', 'Lịch sử chốt!A1:F', 'Cài đặt!A1:B']);
   assert.ok(calls <= 32, String(calls));
 });
 
