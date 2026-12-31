@@ -385,6 +385,10 @@
         font-size: 14px;
         flex-wrap: wrap;
       }
+      /* Không đủ chỗ cho tên thì xuống hàng, thay vì ngắt từng chữ. */
+      .tx.paid .who {
+        flex-basis: 5rem;
+      }
       .tx.paid .err {
         flex-basis: 100%;
       }
@@ -394,9 +398,14 @@
         gap: 8px;
         align-items: center;
       }
+      .pay-row label {
+        min-width: 0;
+        max-width: 100%;
+      }
       .pay-row select,
       .pay-row input[type='date'] {
         width: auto;
+        max-width: 100%;
       }
       .pay-row input[type='text'] {
         width: 9em;
@@ -419,6 +428,14 @@
         gap: 8px;
         flex-wrap: wrap;
         align-items: center;
+      }
+      /* Tên dài không có dấu cách thì ngắt dòng, không đẩy trang rộng ra. */
+      summary,
+      .hist,
+      .actions .note,
+      #confirm-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
       details summary {
         cursor: pointer;
@@ -618,7 +635,7 @@
 
       <div id="app" hidden>
         <section aria-labelledby="h-items">
-          <h2 id="h-items">Khoản mua chưa chốt</h2>
+          <h2 id="h-items" tabindex="-1">Khoản mua chưa chốt</h2>
           <div>
             <div class="grid thead" aria-hidden="true">
               <span>Món / nơi mua</span><span>Ai trả</span><span class="r">Số tiền</span><span>Ai dùng chung</span
@@ -760,7 +777,7 @@
         </section>
 
         <section aria-labelledby="h-result">
-          <h2 id="h-result">Kết quả</h2>
+          <h2 id="h-result" tabindex="-1">Kết quả</h2>
           <div id="people" class="people"></div>
           <div>
             <div class="lbl">Cần chuyển</div>
@@ -769,7 +786,7 @@
             <form id="pay-form" class="confirm" novalidate hidden aria-label="Ghi đã chuyển">
               <div class="pay-row">
                 <select id="p-from" aria-label="Người chuyển"></select
-                ><span aria-label="chuyển cho">→</span
+                ><span aria-hidden="true">→</span
                 ><select id="p-to" aria-label="Người nhận"></select>
                 <input
                   type="text"
@@ -942,6 +959,12 @@
         // Số người của sổ lúc bắt đầu sửa cài đặt.
         namesBase = 0;
       const nm = (i) => D.names[i];
+      const ARROW = '<span aria-hidden="true">→</span><span class="sr">chuyển cho</span>';
+      // Form vừa đóng: đưa chỗ đang chọn về nút id, trừ khi người dùng đã sang chỗ khác.
+      const backTo = (form, id) => {
+        const el = document.activeElement;
+        if (!el || el === document.body || form.contains(el)) $(id).focus();
+      };
       const fmt = (u, sign) => fmtShare(u, D.unit, sign);
 
       // Lỗi ở đầu trang do tải lại hoặc do bấm lúc đang bận: tự hết khi tải được. Lỗi của một lần ghi thì giữ lại.
@@ -970,6 +993,7 @@
           } else if (topPassing) $('top-err').hidden = true;
           topPassing = false;
           render();
+          savedLate();
           return true;
         } catch (e) {
           (msgEl || $('top-err')).textContent = msgOf(e);
@@ -1009,6 +1033,7 @@
                     el.parentElement.querySelector('[data-del-yes]')?.dataset.delYes,
                   pay: el.dataset.pay,
                   who: el.closest('details')?.dataset.i,
+                  home: el.closest('#paid, #tx') ? 'h-result' : 'h-items',
                 }
               : null;
         draw();
@@ -1024,8 +1049,24 @@
                   : b.tagName === 'SUMMARY' && b.parentElement.dataset.i === spot.who,
             );
         if (next) next.focus();
+        // Dòng đã xoá: không còn nút nào thay chỗ, về đầu mục đó.
+        else if (spot.del !== undefined || spot.pay !== undefined) $(spot.home).focus();
       }
+      // Tên của lần vẽ trước. Các ô đang chọn đi theo người, không theo số thứ tự: hai người vừa đổi chỗ tên thì "An" đang
+      // chọn vẫn là An.
+      let drawnNames = [];
       function draw() {
+        const before = drawnNames;
+        drawnNames = D.names;
+        // Số thứ tự cũ của người i: cùng tên, hoặc cùng chỗ khi chỉ đổi tên; -1 là người mới.
+        const was = D.names.map((n, i) =>
+          before.includes(n) ? before.indexOf(n) : i < before.length && !D.names.includes(before[i]) ? i : -1,
+        );
+        const pick = (el, v) => {
+          if (v !== '') el.selectedIndex = was.indexOf(+v);
+          // Người đang chọn không còn trong sổ (vừa bớt người).
+          if (el.selectedIndex < 0) el.selectedIndex = 0;
+        };
         const R = D.result;
         // Lỗi của từng dòng theo ID. Chỉ đọc khoá của chính đối tượng, để ID như "constructor" hay "toString"
         // không lấy nhầm hàm có sẵn của mọi đối tượng và bị coi là dòng lỗi.
@@ -1034,11 +1075,9 @@
         const sel = $('f-p'),
           keep = sel.value;
         sel.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
-        if (keep !== '') sel.value = keep;
-        // Người đang chọn không còn trong sổ (vừa bớt người).
-        if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+        pick(sel, keep);
         const useBox = $('f-use'),
-          useKeep = D.names.map((_, i) => $('f-use' + i)?.checked ?? true);
+          useKeep = was.map((k) => $('f-use' + k)?.checked ?? true);
         useBox.innerHTML = D.names
           .map(
             (n, i) =>
@@ -1068,8 +1107,7 @@
           const el = $(id),
             v = el.value;
           el.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
-          if (v !== '') el.value = v;
-          if (el.selectedIndex < 0) el.selectedIndex = 0;
+          pick(el, v);
         });
         // items
         const warn = (D.warnings || []).map((w) => `<p class="err">${esc(w)}</p>`).join('');
@@ -1125,7 +1163,7 @@
             R.transfers
               .map(
                 (t, k) =>
-                  `<div class="tx"><span class="who">${esc(nm(t.from))} <span aria-label="chuyển cho">→</span> ${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span><button data-pay="${k}">Đã chuyển</button></div>`,
+                  `<div class="tx"><span class="who">${esc(nm(t.from))} ${ARROW} ${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span><button data-pay="${k}">Đã chuyển</button></div>`,
               )
               .join('') || '<p class="note">Chưa ai cần chuyển tiền.</p>';
           $('tx-note').textContent = R.newCarry.some(Boolean)
@@ -1145,7 +1183,7 @@
                 : `<button data-del="${esc(it.id)}">Hoàn tác</button>`;
             const who = err
               ? `<span class="who">${esc(it.w)}</span>`
-              : `<span class="who">${esc(nm(it.p))} <span aria-label="chuyển cho">→</span> ${esc(nm(to))}</span>`;
+              : `<span class="who">${esc(nm(it.p))} ${ARROW} ${esc(nm(to))}</span>`;
             return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${amt(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
           })
           .join('');
@@ -1190,11 +1228,11 @@
               : '')
           : '<p class="note">Chưa chốt sổ lần nào.</p>';
         document.querySelectorAll('#r-lines .r-line').forEach((row) => {
-          // Số người vừa đổi: tạo lại các ô chọn của món đang nhập dở.
+          // Người trong sổ vừa đổi: tạo lại các ô chọn của món đang nhập dở.
           const ticks = [...row.querySelectorAll('.r-u')].map((c) => c.checked);
-          if (ticks.length !== D.names.length) {
+          if (ticks.length !== D.names.length || was.some((k, i) => k !== i)) {
             row.querySelector('.r-use').innerHTML = rUse();
-            row.querySelectorAll('.r-u').forEach((c, i) => (c.checked = ticks[i] ?? true));
+            row.querySelectorAll('.r-u').forEach((c, i) => (c.checked = ticks[was[i]] ?? true));
           }
           row.querySelectorAll('.r-nm').forEach((el, i) => {
             el.textContent = nm(i);
@@ -1256,22 +1294,36 @@
       }
       // Mã của lần bấm lưu, dùng lại khi bấm lưu lại đúng nội dung đó sau khi gặp lỗi: lần trước có thể đã ghi được mà
       // trang không nhận được trả lời, và server nhờ mã này mà không ghi hai lần. Nội dung khác thì là mã khác.
-      const lastSave = { body: '', key: '' };
+      const lastSave = { body: '', key: '', msgEl: null };
       const newKey = () =>
         [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
       async function save(fn, input, msgEl) {
         const body = fn + JSON.stringify(input);
-        if (lastSave.body !== body) Object.assign(lastSave, { body, key: newKey() });
         const wasBusy = busy;
-        let ok = await run(fn, [{ ...input, key: lastSave.key }], msgEl);
+        const retry = lastSave.body === body;
+        if (!retry) Object.assign(lastSave, { body, key: newKey() });
+        lastSave.msgEl = null;
+        // names: để server từ chối khi tên trong sổ đã đổi mà trang này chưa tải lại.
+        let ok = await run(fn, [{ ...input, names: D.names, key: lastSave.key, retry }], msgEl);
         if (!ok && !wasBusy) {
           // Tải lại để biết các món đã vào sổ chưa. Đã vào thì coi như lưu xong; chưa thì giữ form và lỗi để bấm lại.
           const m = msgEl.textContent;
           ok = (await run('getData', [], $('top-err'))) && D.items.some((it) => it.id.startsWith(lastSave.key));
           msgEl.textContent = ok ? '' : m;
+          if (!ok) lastSave.msgEl = msgEl;
         }
         if (ok) lastSave.body = '';
         return ok;
+      }
+      // Lần lưu báo lỗi, nhưng một lần tải sau đó cho thấy các món đã vào sổ: nói rõ, và quên mã đi, để bấm lưu lần nữa là
+      // thêm một khoản mới thật.
+      function savedLate() {
+        const el = lastSave.msgEl;
+        if (!el || !D.items.some((it) => it.id.startsWith(lastSave.key))) return;
+        Object.assign(lastSave, { body: '', msgEl: null });
+        // Lỗi đã được xoá khi người dùng gõ món khác: không nhắc nữa.
+        if (el.textContent)
+          el.textContent = 'Phần này đã vào sổ từ lần bấm trước, không cần lưu lại. Bấm lưu nữa sẽ thêm một lần mới.';
       }
       $('add-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1634,6 +1686,7 @@
       $('r-cancel').onclick = () => {
         rSeq++;
         $('receipt-form').hidden = true;
+        $('r-open').focus();
       };
       $('r-add').onclick = () => {
         if ($('r-lines').children.length >= R_MAX_LINES) return;
@@ -1735,6 +1788,7 @@
         if (ok) {
           rSeq++;
           $('receipt-form').hidden = true;
+          backTo($('receipt-form'), 'r-open');
           $('f-ok').textContent = 'Đã thêm hoá đơn ' + lines.length + ' món.';
         }
       });
@@ -1801,6 +1855,7 @@
       $('pay-other').onclick = () => openPay(0, 1, 0);
       $('p-cancel').onclick = () => {
         $('pay-form').hidden = true;
+        $('pay-other').focus();
       };
       $('pay-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1841,12 +1896,14 @@
         $('p-cancel').disabled = false;
         if (ok) {
           $('pay-form').hidden = true;
+          backTo($('pay-form'), 'pay-other');
           $('pay-msg').textContent = 'Đã ghi: ' + nm(from) + ' → ' + nm(to) + ' ' + yen(+raw) + '.';
         } else {
           // Đóng form và tải số mới: số trong form (kể cả số đã hiện lúc mở) có thể đã cũ, kể cả khi
           // phiên bản dữ liệu không đổi (ví dụ ai đó sửa B4 trong sheet). Bấm Đã chuyển lại để mở form với số mới.
           const m = $('p-msg').textContent;
           $('pay-form').hidden = true;
+          backTo($('pay-form'), 'pay-other');
           await run('getData', [], $('top-err'));
           $('pay-msg').textContent = m;
         }
@@ -1880,6 +1937,7 @@
       };
       $('confirm-no').onclick = () => {
         $('confirm').hidden = true;
+        $('settle').focus();
       };
       $('confirm-yes').onclick = async () => {
         if (busy) {
@@ -1893,6 +1951,7 @@
         $('confirm-yes').disabled = false;
         $('confirm-no').disabled = false;
         $('confirm').hidden = true;
+        backTo($('confirm'), 'settle');
         if (ok) $('settle-msg').textContent = 'Đã chốt sổ. Phần lẻ được giữ lại cho lần sau.';
         else {
           const m = $('settle-msg').textContent;
