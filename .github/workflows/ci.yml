@@ -16,11 +16,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # The repository is public: a commit made with a personal or work email would show it forever. Checks the author, the
+      # committer and co-authors, on pull requests and on what reaches main (merge commits made on the web included). The
+      # address itself isn't printed, because this log is public too.
+      - name: Commits use a GitHub noreply email
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # After a force-push the old commit may be gone: check the newest commit only.
+          range="$BASE..$HEAD"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || range="$HEAD^!"
+          bad=""
+          for c in $(git rev-list "$range"); do
+            emails=$(git show -s --format='<%ae>%n<%ce>%n%(trailers:key=Co-authored-by,valueonly)' "$c" | grep -v '^[[:space:]]*$')
+            if printf '%s\n' "$emails" | grep -qvE '<([^<>@]+@users\.noreply\.github\.com|noreply@(github|anthropic)\.com)>$'; then
+              bad="$bad ${c:0:7}"
+            fi
+          done
+          if [ -n "$bad" ]; then
+            echo "These commits have an email that is not a noreply address:$bad"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run format:check
       - run: npm test

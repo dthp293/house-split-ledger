@@ -22,6 +22,7 @@ function fresh() {
   let uid = 0;
   const spreadsheet = {
     getSheetByName: (n) => sheets[n] || null,
+    getSheets: () => Object.values(sheets),
     insertSheet: (n) => {
       sheets[n] = new FakeSheet(n);
       sheets[n].book = sheets;

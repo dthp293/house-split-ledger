@@ -72,6 +72,7 @@ const sheets = {};
 let uid = 0;
 const spreadsheet = {
   getSheetByName: (n) => (hit(), sheets[n] || null),
+  getSheets: () => (hit(), Object.values(sheets)),
   insertSheet: (n) => {
     hit();
     writes++;
@@ -152,7 +153,7 @@ test('loading the page reads each sheet once', () => {
   // 3 main sheets, A1 of the 3 spending sheets, and "Cài đặt" again to see whether anyone wrote meanwhile.
   assert.equal(reads, 7);
   // Column G of the history holds every settled item (up to 49,000 characters a settle): not read just to load.
-  assert.deepEqual(ranges, ['Khoản mua!A1:I', 'Lịch sử chốt!A1:F']);
+  assert.deepEqual(ranges, ['Cài đặt!A1:B', 'Khoản mua!A1:I', 'Lịch sử chốt!A1:F', 'Cài đặt!A1:B']);
   assert.ok(calls <= 32, String(calls));
 });
 
@@ -175,6 +176,20 @@ test('adding, deleting and recording a transfer each make a small, fixed number 
   d = count(() => call('markPaid', d.version, shownOf(d), { ...t, date: '2026-12-05' }));
   assert.equal(reads, 12, 'markPaid reads');
   assert.ok(calls <= 60, 'markPaid ' + calls);
+});
+
+// The page sends a key with every save. Only a retry may look for it in the settled items.
+test('saving with a key reads no more than without one', () => {
+  const key = (c) => c.repeat(32);
+  d = count(() => call('addItem', { ...item(0, 1234), names: d.names, key: key('a'), retry: false }));
+  assert.equal(reads, 12);
+  assert.ok(!ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
+  const lines = [{ w: 'M', a: '100', tax: '8', ex: [false, false, false] }];
+  d = count(() => call('addReceipt', { date: '2026-12-01', p: 1, lines, taxes: {}, key: key('b'), retry: false }));
+  assert.equal(reads, 12);
+  assert.ok(!ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
+  d = count(() => call('addItem', { ...item(0, 1234), key: key('c'), retry: true }));
+  assert.ok(ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
 });
 
 test('settling deletes the whole book in one call instead of row by row', () => {

@@ -2,7 +2,7 @@
   "name": "house-split-ledger",
   "version": "1.0.0",
   "private": true,
-  "description": "Shared purchase ledger for three housemates, built on Google Apps Script and Google Sheets.",
+  "description": "Shared purchase ledger for 2 to 6 people, built on Google Apps Script and Google Sheets.",
   "license": "MIT",
   "engines": {
     "node": ">=22"
