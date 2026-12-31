@@ -178,6 +178,20 @@ test('adding, deleting and recording a transfer each make a small, fixed number 
   assert.ok(calls <= 60, 'markPaid ' + calls);
 });
 
+// The page sends a key with every save. Only a retry may look for it in the settled items.
+test('saving with a key reads no more than without one', () => {
+  const key = (c) => c.repeat(32);
+  d = count(() => call('addItem', { ...item(0, 1234), names: d.names, key: key('a'), retry: false }));
+  assert.equal(reads, 12);
+  assert.ok(!ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
+  const lines = [{ w: 'M', a: '100', tax: '8', ex: [false, false, false] }];
+  d = count(() => call('addReceipt', { date: '2026-12-01', p: 1, lines, taxes: {}, key: key('b'), retry: false }));
+  assert.equal(reads, 12);
+  assert.ok(!ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
+  d = count(() => call('addItem', { ...item(0, 1234), key: key('c'), retry: true }));
+  assert.ok(ranges.includes('Lịch sử chốt!A1:H'), ranges.join());
+});
+
 test('settling deletes the whole book in one call instead of row by row', () => {
   d = payAll(d);
   const rows = d.items.length;

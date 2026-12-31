@@ -207,7 +207,10 @@ test('a page opened before the number changed cannot write, or change it back', 
   let d = resize(6);
   const before = snapshot();
   assert.throws(() => app.addItem(item(3, 0, 300)), /Số người trong sổ vừa thay đổi/);
-  assert.throws(() => app.saveSettings({ names: ['A', 'B', 'C'], people: 3, version: old.version }), /vừa thay đổi/);
+  assert.throws(
+    () => app.saveSettings({ names: ['A', 'B', 'C'], people: 3, version: old.version }),
+    /vừa có người thay đổi/,
+  );
   assert.throws(() => app.saveSettings({ names: ['A', 'B', 'C'] }));
   assert.equal(snapshot(), before);
   d = resize(2);
@@ -368,4 +371,70 @@ test('a purchase cleared with the Delete key leaves FALSE ticks but the book is 
   sheets[ITEMS].rows.push(['', '', '', '', '', false, false, false]);
   assert.equal(app.getData().canResize, true);
   assert.equal(resize(5).names.length, 5);
+});
+
+test('the reason given when the number is refused is the real one', () => {
+  const old = app.getData();
+  app.addItem(item(3, 0, 300));
+  assert.throws(() => app.saveSettings({ names: NAMES.slice(0, 4), people: 4, version: old.version }), /sổ còn trống/);
+});
+
+test('a number of people typed into B11 by hand is named as the problem', () => {
+  resize(4);
+  sheets[SETTINGS].rows[10][1] = 5;
+  assert.throws(() => app.getData(), /Số người ở ô B11/);
+  sheets[SETTINGS].rows[10][1] = 4;
+  assert.equal(app.getData().names.length, 4);
+});
+
+// "Chi tiêu - Dũng" stays when the book goes back to 3 people; later Chi is renamed to Dũng.
+test('renaming onto the tab of a removed person, stopped at any write, rebuilds it and leaves no temporary tab', () => {
+  const OPS = ['setName', 'clear', 'deleteRows', 'insertRowsAfter', 'getRange'];
+  const real = Object.fromEntries(OPS.map((m) => [m, FakeSheet.prototype[m]]));
+  const start = () => {
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    resize(4);
+    resize(3);
+    let d = app.addItem(item(3, 0, 900));
+    while (d.result.transfers.length) {
+      d = app.markPaid(d.version, shownOf(d), { ...d.result.transfers[0], date: '2026-12-05' });
+    }
+    app.settle(d.version, shownOf(d));
+  };
+  const rows = (name) => JSON.stringify(sheets['Chi tiêu - ' + name].rows).replace(/id-\d+/g, 'id');
+  const names = ['An', 'Bình', 'Dũng'];
+  start();
+  app.saveSettings({ names });
+  const tabs = Object.keys(sheets).sort();
+  const want = names.map(rows);
+  assert.match(want[2], /900/);
+  let stopped = 0;
+  for (let stop = 1; ; stop++) {
+    start();
+    let left = stop;
+    for (const m of OPS) {
+      FakeSheet.prototype[m] = function (...a) {
+        if (--left === 0) throw new Error('Exceeded maximum execution time');
+        return real[m].apply(this, a);
+      };
+    }
+    let done = false;
+    try {
+      app.saveSettings({ names });
+      done = true;
+    } catch (e) {
+      assert.match(e.message, /execution time|timed out/);
+      stopped++;
+    } finally {
+      Object.assign(FakeSheet.prototype, real);
+    }
+    const d = app.getData();
+    assert.ok(!Object.keys(sheets).some((k) => k.startsWith('~')), 'stop ' + stop + ': ' + Object.keys(sheets));
+    if (d.names[2] === 'Dũng') {
+      assert.deepEqual(names.map(rows), want, 'stop ' + stop);
+      assert.deepEqual(Object.keys(sheets).sort(), tabs, 'stop ' + stop);
+    }
+    if (done) break;
+  }
+  assert.ok(stopped > 20, String(stopped));
 });

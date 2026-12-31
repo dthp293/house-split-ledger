@@ -108,7 +108,7 @@ test('settling sends the version seen when the confirm box opened, not a reloade
 });
 
 test('the add form ticks everyone by default and sends who does not use the item', () => {
-  assert.match(script, /\$\('f-use' \+ i\)\?\.checked \?\? true/);
+  assert.match(script, /\$\('f-use' \+ k\)\?\.checked \?\? true/);
   assert.match(script, /ex = D\.names\.map\(\(_, i\) => !\$\('f-use' \+ i\)\.checked\)/);
 });
 

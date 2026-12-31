@@ -440,11 +440,13 @@ test('page: an error after the row was saved does not lead to a second row', asy
 test('page: when the reload after an error fails too, saving again sends the same key', async () => {
   let down = false;
   const keys = [];
+  const retries = [];
   const page = await openPage({}, (ctx) => {
     const add0 = ctx.addItem;
     const get0 = ctx.getData;
     ctx.addItem = (x) => {
       keys.push(x.key);
+      retries.push(x.retry);
       const d = add0(x);
       if (down) throw new Error('Mất kết nối');
       return d;
@@ -465,6 +467,7 @@ test('page: when the reload after an error fails too, saving again sends the sam
   assert.equal(rowCount(page), 1);
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
+  assert.deepEqual(retries, [false, true]);
   assert.match(keys[0], /^[0-9a-f]{32}$/);
   assert.equal(page.$('top-err').hidden, true, 'the old loading error is gone');
 });
@@ -542,6 +545,21 @@ test('page: keyboard focus follows a purchase from delete to confirm and back', 
   page.$('items').querySelector('[data-del-no]').focus();
   page.click(focus());
   assert.ok(focus().dataset.del, 'the delete button');
+  page.click(focus());
+  page.click(focus());
+  await page.until(() => !page.all('#items .item').length, 'the purchase to be deleted');
+  assert.equal(focus().id, 'h-items');
+
+  page.click(page.$('r-open'));
+  page.type(page.all('#r-lines .r-w')[0], 'Sữa');
+  page.type(page.all('#r-lines .r-a')[0], '300');
+  page.click(page.$('r-submit'));
+  await page.until(() => page.$('receipt-form').hidden, 'the receipt');
+  assert.equal(focus().id, 'r-open');
+  page.click(page.all('#tx [data-pay]')[0]);
+  page.click(page.$('p-submit'));
+  await page.until(() => page.$('pay-form').hidden, 'the transfer');
+  assert.equal(focus().id, 'pay-other');
 });
 
 test('page: the default date follows the day while the tab stays open, unless it was changed', async () => {
@@ -659,4 +677,70 @@ test('page: a loading error goes away after the next automatic reload, the error
   await wait();
   assert.equal(page.$('top-err').hidden, false);
   assert.equal(page.$('top-err').textContent, 'Không xoá được');
+});
+
+test('page: a save that turns out to have worked is explained, and saving again then adds a second one', async () => {
+  let down = false;
+  const page = await openPage({}, (ctx) => {
+    const add0 = ctx.addItem;
+    const get0 = ctx.getData;
+    const lost = (d) => {
+      if (down) throw new Error('Mất kết nối');
+      return d;
+    };
+    ctx.addItem = (x) => lost(add0(x));
+    ctx.getData = () => lost(get0());
+  });
+  down = true;
+  add(page, 'Nước', '150');
+  await page.until(() => !page.$('f-submit').disabled, 'the save to end');
+  assert.equal(page.$('f-msg').textContent, 'Mất kết nối');
+  down = false;
+  page.click(page.$('reload'));
+  await page.until(() => page.all('#items .item').length === 1, 'the reload');
+  assert.match(page.$('f-msg').textContent, /đã vào sổ từ lần bấm trước/);
+  page.click(page.$('f-submit'));
+  await page.until(() => page.$('f-w').value === '', 'the second save');
+  assert.equal(rowCount(page), 2);
+  assert.equal(page.$('f-msg').textContent, '');
+});
+
+test('page: the payer and the ticks stay with the person when two people swap names elsewhere', async () => {
+  let server;
+  const page = await openPage({}, (ctx) => (server = ctx));
+  const swap = (names) => server.saveSettings({ names });
+  const payer = () => page.$('f-p').selectedOptions[0].textContent;
+  page.click(page.$('r-open'));
+  page.all('#r-lines .r-u')[0].checked = false; // Tôi doesn't use it
+  page.$('f-use0').checked = false;
+  page.type(page.$('f-w'), 'Gạo');
+  page.type(page.$('f-a'), '1000');
+  assert.equal(payer(), 'Tôi');
+  swap(['Bạn A', 'Tôi', 'Bạn B']);
+  page.click(page.$('f-submit'));
+  await page.until(() => !page.$('f-submit').disabled, 'the refusal');
+  assert.match(page.$('f-msg').textContent, /Tên người trong sổ vừa thay đổi/);
+  assert.equal(rowCount(page), 0);
+  assert.equal(payer(), 'Tôi');
+  assert.equal(page.$('r-p').selectedOptions[0].textContent, 'Tôi');
+  const ticks = [true, false, true];
+  assert.deepEqual(
+    [0, 1, 2].map((i) => page.$('f-use' + i).checked),
+    ticks,
+  );
+  assert.deepEqual(
+    page.all('#r-lines .r-u').map((c) => c.checked),
+    ticks,
+  );
+  page.click(page.$('f-submit'));
+  await page.until(() => rowCount(page) === 1 && !page.$('f-submit').disabled, 'the save');
+  const row = page.sheets['Khoản mua'].rows[1];
+  assert.deepEqual([row[3], ...row.slice(5, 8)], [2, true, false, true]);
+  // Only renamed: the choice stays in its place.
+  swap(['Bạn A', 'Tôi mới', 'Bạn B']);
+  page.$('f-p').value = '1';
+  page.click(page.$('reload'));
+  await page.until(() => page.$('f-p').textContent.includes('Tôi mới'), 'the new name');
+  assert.equal(payer(), 'Tôi mới');
+  assert.deepEqual(page.errors, []);
 });

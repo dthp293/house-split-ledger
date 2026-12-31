@@ -1183,9 +1183,9 @@ test('spending sheets are rebuilt from the history, so older settles appear afte
 test('renaming people renames their spending sheets, even when two people swap names', () => {
   app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
   settleAll(app.addItem(item(0, 60, [false, true, true], 'Kem')));
-  const anSheet = sheets['Chi tiêu - An'];
+  const tabs = Object.keys(sheets).length;
   app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
-  assert.equal(sheets['Chi tiêu - Bình'], anSheet); // same tab, renamed
+  assert.equal(Object.keys(sheets).length, tabs); // the same tabs, rewritten
   assert.equal(personRows('Bình')[0][0], 'Chi tiêu của Bình');
   assert.deepEqual(personRows('Bình')[4], ['2026-12-01', 'Kem', 'Bình', 60, 1, '¥60']);
   assert.equal(personRows('An')[4][1], 'Không dùng chung khoản nào.');
@@ -1695,7 +1695,7 @@ test("everyone, the sheet's editors included, can read only a few photos in a ro
   props.GEMINI_API_KEY = 'k';
   gemini = geminiSays({ lines: [{ name: 'A', price: 100, taxRate: 8 }] });
   for (let k = 0; k < 6; k++) app.readReceipt(photo);
-  assert.throws(() => app.readReceipt(photo), /Bạn đã đọc 6 ảnh trong 10 phút qua/);
+  assert.throws(() => app.readReceipt(photo), /Bạn đã bấm đọc ảnh 6 lần \(kể cả lần bị lỗi\) trong 10 phút qua/);
   assert.equal(fetches.length, 6); // the refused read never reaches Gemini
   // Someone else still can.
   userKey = 'user-b';
@@ -2017,7 +2017,7 @@ test('saving again after an error that hid a saved row does not add it twice', (
   );
   // Settled by someone else in between: still not added again.
   settleAll(d);
-  d = app.addReceipt(receipt);
+  d = app.addReceipt({ ...receipt, retry: true });
   assert.equal(d.items.length, 0);
 });
 
@@ -2207,7 +2207,10 @@ test('the photo limits slide with the clock and the page is told how many reads 
   assert.deepEqual(app.readReceipt(photo).left, [5, 39]);
   minutes(9);
   for (let k = 0; k < 5; k++) app.readReceipt(photo);
-  assert.throws(() => app.readReceipt(photo), /6 ảnh trong 10 phút qua\. Thử lại sau khoảng 1 phút/);
+  assert.throws(
+    () => app.readReceipt(photo),
+    /6 lần \(kể cả lần bị lỗi\) trong 10 phút qua\. Thử lại sau khoảng 1 phút/,
+  );
   minutes(1);
   assert.deepEqual(app.readReceipt(photo).left, [0, 33]); // the first read is now over 10 minutes old
   assert.throws(() => app.readReceipt(photo), /Thử lại sau khoảng 9 phút/);
@@ -2219,7 +2222,10 @@ test('the photo limits slide with the clock and the page is told how many reads 
     reads++;
   }
   minutes(20);
-  assert.throws(() => app.readReceipt(photo), /40 ảnh trong 6 giờ qua\. Thử lại sau khoảng \d giờ/);
+  assert.throws(
+    () => app.readReceipt(photo),
+    /40 lần \(kể cả lần bị lỗi\) trong 6 giờ qua\. Thử lại sau khoảng \d giờ/,
+  );
   assert.equal(fetches.length, 40);
   minutes(360);
   assert.deepEqual(app.readReceipt(photo).left, [5, 39]);
@@ -2313,4 +2319,41 @@ test('history items edited by hand never break a spending sheet or add wrong sha
   row[6] = '[broken';
   app.saveSettings({ names: ['An', 'Bình', 'Chi'] });
   assert.ok(personRows('An').some((r) => /Không đọc được danh sách/.test(r[1])));
+});
+
+test('a purchase from a page that still shows other names is refused', () => {
+  const names = ['An', 'Bình', 'Chi'];
+  app.saveSettings({ names });
+  const receipt = (x) => ({
+    date: '2026-12-01',
+    p: 0,
+    lines: [{ w: 'a', a: 50, tax: 0, ex: [false, false, false] }],
+    ...x,
+  });
+  assert.equal(app.addItem({ ...item(0, 100), names }).items.length, 1);
+  assert.equal(app.addReceipt(receipt({ names })).items.length, 2);
+  app.saveSettings({ names: ['Bình', 'An', 'Chi'] });
+  for (const bad of [names, ['An', 'Bình', 'Chi 2'], 'An', null]) {
+    assert.throws(() => app.addItem({ ...item(0, 100), names: bad }), /Tên người trong sổ vừa thay đổi/);
+    assert.throws(() => app.addReceipt(receipt({ names: bad })), /Tên người trong sổ vừa thay đổi/);
+  }
+  assert.throws(() => app.addItem({ ...item(0, 100), names: ['An', 'Bình'] }), /Số người trong sổ vừa thay đổi/);
+  assert.equal(app.getData().items.length, 2);
+});
+
+test('a lost settings sheet is reported as soon as the book has a purchase, even before the first settle', () => {
+  app.saveSettings({ names: ['An', 'Bình', 'Chi'], step: 100 });
+  app.addItem(item(0, 5000));
+  const s = sheets['Cài đặt'];
+  s.setName('Cài đặt cũ');
+  assert.throws(() => app.getData(), /Không thấy trang "Cài đặt"/);
+  assert.throws(() => app.addItem(item(0, 100)), /Không thấy trang "Cài đặt"/);
+  assert.ok(!sheets['Cài đặt']);
+  s.setName('Cài đặt');
+  const d = app.getData();
+  assert.deepEqual([d.names, d.step, d.items.length], [['An', 'Bình', 'Chi'], 100, 1]);
+});
+
+test('a name that looks like a temporary header is refused', () => {
+  assert.throws(() => app.saveSettings({ names: ['(đang đổi tên 1)', 'B', 'C'] }), /Tên không được bắt đầu/);
 });
