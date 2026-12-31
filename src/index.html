@@ -183,6 +183,15 @@
         border-radius: 999px;
         background: var(--accent-soft);
         color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      /* Chỉ dành cho trình đọc màn hình. */
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
         white-space: nowrap;
       }
       .chip.off {
@@ -354,6 +363,20 @@
       .tx:first-child {
         border-top: 0;
       }
+      .tx .who {
+        flex: 1 1 0;
+      }
+      .tx .who,
+      .c-p,
+      .d-p,
+      .chk {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .tx button {
+        flex: none;
+        white-space: nowrap;
+      }
       .tx .amt {
         margin-left: auto;
         font-weight: 600;
@@ -496,8 +519,13 @@
         .thead {
           display: none;
         }
+        /* iOS tự phóng to trang khi chạm vào ô có chữ nhỏ hơn 16px. */
+        input,
+        select {
+          font-size: 16px;
+        }
         .grid {
-          grid-template-columns: auto minmax(0, 1fr) auto;
+          grid-template-columns: fit-content(38%) minmax(0, 1fr) auto;
           grid-template-areas: 'w w a' 'p u x';
           gap: 4px 10px;
         }
@@ -585,8 +613,8 @@
         <span class="sp"></span>
         <button id="reload">Tải lại</button>
       </header>
-      <p id="loading">Đang tải dữ liệu…</p>
-      <p id="top-err" class="err" hidden></p>
+      <p id="loading" role="status">Đang tải dữ liệu…</p>
+      <p id="top-err" class="err" role="alert" hidden></p>
 
       <div id="app" hidden>
         <section aria-labelledby="h-items">
@@ -658,7 +686,7 @@
                 <span id="f-total" class="note num"></span>
                 <span class="note">Chia đều cho những người được đánh dấu. <span class="req">*</span> bắt buộc.</span>
                 <button type="button" id="r-open">Nhập cả hoá đơn…</button>
-                <span id="f-msg" class="err"></span><span id="f-ok" class="note"></span>
+                <span id="f-msg" class="err" role="alert"></span><span id="f-ok" class="note" role="status"></span>
               </div>
             </form>
             <form id="receipt-form" class="confirm receipt" novalidate hidden aria-label="Nhập cả hoá đơn">
@@ -677,11 +705,22 @@
                 ></label>
               </div>
               <div class="r-photo">
-                <button type="button" id="r-photo-btn">Đọc ảnh hoá đơn…</button
-                ><input type="file" id="r-photo" accept="image/*" hidden /><span id="r-photo-msg" class="note"
-                  >Điền sẵn các món từ ảnh để bạn kiểm tra. Ảnh được gửi tới Gemini (Google) để đọc và không được lưu
-                  lại.</span
-                >
+                <button type="button" id="r-photo-btn" aria-describedby="r-photo-info r-photo-cost">
+                  Đọc ảnh hoá đơn…</button
+                ><input type="file" id="r-photo" accept="image/*" hidden /><span
+                  id="r-photo-msg"
+                  class="note"
+                  role="status"
+                ></span>
+                <p class="note" id="r-photo-info">
+                  Điền sẵn các món từ ảnh để bạn kiểm tra. Ảnh được gửi tới Gemini (Google) để đọc và không được lưu lại
+                  trong sổ. Mỗi người đọc được tối đa 6 ảnh trong 10 phút và 40 ảnh trong 6 giờ.
+                </p>
+                <p class="note" id="r-photo-cost">
+                  <strong>Lưu ý phí:</strong> chỉ miễn phí khi khoá Gemini thuộc project ghi <strong>Free</strong> ở AI
+                  Studio → Projects → Billing Tier. Nếu project đã gắn thanh toán, mỗi lần đọc ảnh có thể bị tính tiền
+                  mà app không biết trước để báo.
+                </p>
               </div>
               <ul id="r-warn" class="err" hidden></ul>
               <div class="r-photo">
@@ -714,7 +753,7 @@
               <div id="r-check" class="note"></div>
               <div class="actions">
                 <button type="submit" class="primary" id="r-submit">Lưu hoá đơn</button
-                ><button type="button" id="r-cancel">Huỷ</button><span id="r-msg" class="err"></span>
+                ><button type="button" id="r-cancel">Huỷ</button><span id="r-msg" class="err" role="alert"></span>
               </div>
             </form>
           </div>
@@ -746,12 +785,12 @@
               <p id="p-warn" class="note"></p>
               <div class="actions">
                 <button type="submit" class="primary" id="p-submit">Ghi đã chuyển</button
-                ><button type="button" id="p-cancel">Huỷ</button><span id="p-msg" class="err"></span>
+                ><button type="button" id="p-cancel">Huỷ</button><span id="p-msg" class="err" role="alert"></span>
               </div>
             </form>
             <div class="actions">
               <button type="button" id="pay-other">Ghi một lần chuyển khác…</button
-              ><span id="pay-msg" class="note"></span>
+              ><span id="pay-msg" class="note" role="status"></span>
             </div>
           </div>
           <div id="paid-box" hidden>
@@ -759,9 +798,9 @@
             <div id="paid"></div>
           </div>
           <div class="actions">
-            <button id="settle" class="primary">Chốt sổ</button><span id="settle-msg" class="note"></span>
+            <button id="settle" class="primary">Chốt sổ</button><span id="settle-msg" class="note" role="status"></span>
           </div>
-          <div id="confirm" class="confirm" hidden>
+          <div id="confirm" class="confirm" role="group" aria-labelledby="confirm-text" hidden>
             <div id="confirm-text"></div>
             <div class="actions">
               <button id="confirm-yes" class="primary">Chốt sổ</button><button id="confirm-no">Huỷ</button>
@@ -782,8 +821,23 @@
           <details>
             <summary>Cài đặt</summary>
             <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
+              <div class="actions">
+                <label
+                  >Số người
+                  <select id="s-count" aria-describedby="s-count-note">
+                    <option>2</option>
+                    <option>3</option>
+                    <option>4</option>
+                    <option>5</option>
+                    <option>6</option>
+                  </select></label
+                >
+                <span id="s-count-note" class="note"></span>
+              </div>
               <div class="names" id="s-names"></div>
-              <div class="actions"><button id="s-save">Lưu cài đặt</button><span id="s-msg" class="note"></span></div>
+              <div class="actions">
+                <button id="s-save">Lưu cài đặt</button><span id="s-msg" class="note" role="status"></span>
+              </div>
             </div>
           </details>
         </section>
@@ -855,7 +909,9 @@
         return /^\d+$/.test(raw) ? +raw : NaN;
       };
       // Ô tiền giảm tự điền giá × phần trăm (bỏ phần lẻ), trừ khi người dùng đã tự sửa (data-edited).
-      // Đổi giá hay phần trăm thì tính lại từ đầu, vì số tự sửa không còn đúng với giá mới.
+      // Đổi phần trăm, hoặc đổi giá khi có phần trăm, thì tính lại từ đầu, vì số tự sửa không còn đúng với giá mới. Không
+      // có phần trăm thì đổi giá vẫn giữ tiền giảm: không có gì để tính lại nó.
+      const recount = (t, price, pctEl) => t === pctEl || (t === price && !!pctEl.value.trim());
       function syncOff(price, pctEl, yenEl) {
         const a = money(price.value),
           pct = taxOf(pctEl.value);
@@ -881,16 +937,24 @@
         payVersion = null,
         payShown = null,
         paySaving = false,
-        namesDirty = false;
+        namesDirty = false,
+        namesCut = [],
+        // Số người của sổ lúc bắt đầu sửa cài đặt.
+        namesBase = 0;
       const nm = (i) => D.names[i];
       const fmt = (u, sign) => fmtShare(u, D.unit, sign);
 
+      // Lỗi ở đầu trang do tải lại hoặc do bấm lúc đang bận: tự hết khi tải được. Lỗi của một lần ghi thì giữ lại.
+      let topPassing = false;
       async function run(fn, args, msgEl) {
         if (busy) {
           // Đang tải hoặc đang ghi: báo cho người bấm biết, trừ lần tải lại tự động.
           if (fn !== 'getData' && msgEl) {
             msgEl.textContent = 'Đang tải dữ liệu, thử lại sau giây lát.';
-            if (msgEl === $('top-err')) $('top-err').hidden = false;
+            if (msgEl === $('top-err')) {
+              $('top-err').hidden = false;
+              topPassing = true;
+            }
           }
           return false;
         }
@@ -903,12 +967,16 @@
             $('top-err').hidden = true;
             $('pay-msg').textContent = '';
             $('settle-msg').textContent = '';
-          }
+          } else if (topPassing) $('top-err').hidden = true;
+          topPassing = false;
           render();
           return true;
         } catch (e) {
           (msgEl || $('top-err')).textContent = msgOf(e);
-          if (msgEl === $('top-err')) $('top-err').hidden = false;
+          if (msgEl === $('top-err')) {
+            $('top-err').hidden = false;
+            topPassing = fn === 'getData';
+          }
           return false;
         } finally {
           busy = false;
@@ -925,7 +993,39 @@
         if (ok) $('app').hidden = false;
       }
 
+      // Vẽ lại trang thay mới các nút và ô chọn, làm mất chỗ đang chọn của người dùng bàn phím. Tìm lại đúng phần tử đó;
+      // nút vừa biến mất thì chọn nút thay chỗ nó (✕ → Xoá, Huỷ → ✕).
       function render() {
+        const el = document.activeElement;
+        const spot =
+          el && el !== document.body && !el.isConnected
+            ? null
+            : el && el.closest('#items, #paid, #tx, #detail, #f-use')
+              ? {
+                  id: el.id,
+                  del:
+                    el.dataset.del ??
+                    el.dataset.delYes ??
+                    el.parentElement.querySelector('[data-del-yes]')?.dataset.delYes,
+                  pay: el.dataset.pay,
+                  who: el.closest('details')?.dataset.i,
+                }
+              : null;
+        draw();
+        if (!spot || document.activeElement !== document.body) return;
+        const all = [...document.querySelectorAll('#items button, #paid button, #tx button, #detail summary')];
+        const next = spot.id
+          ? $(spot.id)
+          : all.find((b) =>
+              spot.del !== undefined
+                ? b.dataset.delYes === spot.del || b.dataset.del === spot.del
+                : spot.pay !== undefined
+                  ? b.dataset.pay === spot.pay
+                  : b.tagName === 'SUMMARY' && b.parentElement.dataset.i === spot.who,
+            );
+        if (next) next.focus();
+      }
+      function draw() {
         const R = D.result;
         // Lỗi của từng dòng theo ID. Chỉ đọc khoá của chính đối tượng, để ID như "constructor" hay "toString"
         // không lấy nhầm hàm có sẵn của mọi đối tượng và bị coi là dòng lỗi.
@@ -935,6 +1035,8 @@
           keep = sel.value;
         sel.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
         if (keep !== '') sel.value = keep;
+        // Người đang chọn không còn trong sổ (vừa bớt người).
+        if (sel.selectedIndex < 0) sel.selectedIndex = 0;
         const useBox = $('f-use'),
           useKeep = D.names.map((_, i) => $('f-use' + i)?.checked ?? true);
         useBox.innerHTML = D.names
@@ -967,6 +1069,7 @@
             v = el.value;
           el.innerHTML = D.names.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join('');
           if (v !== '') el.value = v;
+          if (el.selectedIndex < 0) el.selectedIndex = 0;
         });
         // items
         const warn = (D.warnings || []).map((w) => `<p class="err">${esc(w)}</p>`).join('');
@@ -978,7 +1081,7 @@
                   const chips = it.ex
                     .map(
                       (x, i) =>
-                        `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}</span>`,
+                        `<span class="chip${x ? ' off' : ''}" title="${esc(nm(i))} ${x ? 'không dùng' : 'dùng'}">${esc(nm(i))}${x ? '<span class="sr"> (không dùng)</span>' : ''}</span>`,
                     )
                     .join('');
                   const err = errOf(it.id);
@@ -1022,7 +1125,7 @@
             R.transfers
               .map(
                 (t, k) =>
-                  `<div class="tx"><span>${esc(nm(t.from))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span><button data-pay="${k}">Đã chuyển</button></div>`,
+                  `<div class="tx"><span class="who">${esc(nm(t.from))} <span aria-label="chuyển cho">→</span> ${esc(nm(t.to))}</span><span class="amt num">${yen(t.amt)}</span><button data-pay="${k}">Đã chuyển</button></div>`,
               )
               .join('') || '<p class="note">Chưa ai cần chuyển tiền.</p>';
           $('tx-note').textContent = R.newCarry.some(Boolean)
@@ -1041,8 +1144,8 @@
                 ? `<button data-del-yes="${esc(it.id)}">Xoá lần ghi này</button><button data-del-no>Huỷ</button>`
                 : `<button data-del="${esc(it.id)}">Hoàn tác</button>`;
             const who = err
-              ? `<span>${esc(it.w)}</span>`
-              : `<span>${esc(nm(it.p))}</span><span aria-label="chuyển cho">→</span><span>${esc(nm(to))}</span>`;
+              ? `<span class="who">${esc(it.w)}</span>`
+              : `<span class="who">${esc(nm(it.p))} <span aria-label="chuyển cho">→</span> ${esc(nm(to))}</span>`;
             return `<div class="tx paid"><span class="note">${esc(it.date)}</span>${who}<span class="amt num">${amt(it.a)}</span>${del}${err ? `<div class="err">${esc(err)}</div>` : ''}</div>`;
           })
           .join('');
@@ -1086,27 +1189,90 @@
                 ' lần cũ hơn xem trong trang "Lịch sử chốt" hoặc "Chi tiêu - &lt;tên&gt;" của Google Sheet.</p>'
               : '')
           : '<p class="note">Chưa chốt sổ lần nào.</p>';
-        document.querySelectorAll('#r-lines .r-line').forEach((row) =>
+        document.querySelectorAll('#r-lines .r-line').forEach((row) => {
+          // Số người vừa đổi: tạo lại các ô chọn của món đang nhập dở.
+          const ticks = [...row.querySelectorAll('.r-u')].map((c) => c.checked);
+          if (ticks.length !== D.names.length) {
+            row.querySelector('.r-use').innerHTML = rUse();
+            row.querySelectorAll('.r-u').forEach((c, i) => (c.checked = ticks[i] ?? true));
+          }
           row.querySelectorAll('.r-nm').forEach((el, i) => {
             el.textContent = nm(i);
-          }),
-        );
-        // settings: không ghi đè tên đang gõ dở (kể cả ô đã rời khỏi) cho tới khi lưu xong
-        if ($('s-names').children.length !== D.names.length) {
-          $('s-names').innerHTML = D.names
-            .map(
-              (_, i) =>
-                `<label><span class="lbl">Người ${i + 1} <span class="req">*</span></span><input type="text" id="s-n${i}" maxlength="30" required></label>`,
-            )
-            .join('');
+          });
+        });
+        // settings: không ghi đè tên đang gõ dở (kể cả ô đã rời khỏi) cho tới khi lưu xong. Người khác vừa đổi số
+        // người, hoặc sổ không còn trống để đổi số người, thì bỏ phần đang gõ và hiện lại đúng sổ.
+        const count = $('s-count');
+        if (namesDirty && (namesBase !== D.names.length || (!D.canResize && +count.value !== D.names.length))) {
+          namesDirty = false;
+          $('s-msg').textContent = 'Sổ vừa thay đổi. Kiểm tra lại số người và tên rồi lưu lại.';
         }
+        if (!namesDirty) {
+          count.value = D.names.length;
+          drawNames();
+        }
+        count.disabled = !D.canResize;
+        $('s-count-note').textContent = D.canResize
+          ? 'Chọn trước khi thêm khoản đầu tiên. Sau đó không đổi được nữa.'
+          : 'Chỉ đổi được khi sổ còn trống. Nhóm khác thì tạo một Google Sheet mới.';
         D.names.forEach((_, i) => {
           const el = $('s-n' + i);
           if (!namesDirty && document.activeElement !== el) el.value = D.names[i];
         });
       }
+      // Ô tên theo số người đang chọn, giữ tên đã có trong ô.
+      function drawNames() {
+        const n = +$('s-count').value,
+          box = $('s-names');
+        while (box.children.length > n) {
+          // Nhớ tên của ô bị bớt, để chọn lại số cũ thì tên vẫn còn.
+          namesCut[box.children.length - 1] = box.lastElementChild.querySelector('input').value;
+          box.lastElementChild.remove();
+        }
+        for (let i = box.children.length; i < n; i++) {
+          box.insertAdjacentHTML(
+            'beforeend',
+            `<label><span class="lbl">Người ${i + 1} <span class="req">*</span></span><input type="text" id="s-n${i}" maxlength="30" required></label>`,
+          );
+          if (namesDirty) $('s-n' + i).value = namesCut[i] || '';
+        }
+      }
+      const rUse = () =>
+        D.names
+          .map(
+            (_, i) =>
+              '<label class="chk"><input type="checkbox" class="r-u" checked><span class="r-nm">' +
+              esc(nm(i)) +
+              '</span></label>',
+          )
+          .join('');
 
-      $('f-date').value = today();
+      // Trang hay được để mở nhiều ngày: ngày mặc định đi theo hôm nay, trừ khi người dùng đã chọn ngày khác.
+      let dateAuto = today();
+      $('f-date').value = dateAuto;
+      function freshDate() {
+        if ($('f-date').value === dateAuto) $('f-date').value = today();
+        dateAuto = today();
+      }
+      // Mã của lần bấm lưu, dùng lại khi bấm lưu lại đúng nội dung đó sau khi gặp lỗi: lần trước có thể đã ghi được mà
+      // trang không nhận được trả lời, và server nhờ mã này mà không ghi hai lần. Nội dung khác thì là mã khác.
+      const lastSave = { body: '', key: '' };
+      const newKey = () =>
+        [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      async function save(fn, input, msgEl) {
+        const body = fn + JSON.stringify(input);
+        if (lastSave.body !== body) Object.assign(lastSave, { body, key: newKey() });
+        const wasBusy = busy;
+        let ok = await run(fn, [{ ...input, key: lastSave.key }], msgEl);
+        if (!ok && !wasBusy) {
+          // Tải lại để biết các món đã vào sổ chưa. Đã vào thì coi như lưu xong; chưa thì giữ form và lỗi để bấm lại.
+          const m = msgEl.textContent;
+          ok = (await run('getData', [], $('top-err'))) && D.items.some((it) => it.id.startsWith(lastSave.key));
+          msgEl.textContent = ok ? '' : m;
+        }
+        if (ok) lastSave.body = '';
+        return ok;
+      }
       $('add-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const w = $('f-w').value.trim(),
@@ -1150,23 +1316,28 @@
         }
         $('f-submit').disabled = true;
         $('f-submit').textContent = 'Đang lưu…';
-        const ok = await run(
+        const FIELDS = ['f-w', 'f-a', 'f-off', 'f-offy'];
+        const sent = FIELDS.map((id) => $(id).value);
+        const people = D.names.length;
+        const ok = await save(
           'addItem',
-          [{ date: $('f-date').value, w, p: +$('f-p').value, a, off, offYen, tax, ex }],
+          { date: $('f-date').value, w, p: +$('f-p').value, a, off, offYen, tax, ex },
           $('f-msg'),
         );
         $('f-submit').disabled = false;
         $('f-submit').textContent = 'Thêm';
         if (ok) {
           $('add-form').classList.remove('tried');
-          $('f-w').value = '';
-          $('f-a').value = '';
-          $('f-off').value = '';
-          $('f-offy').value = '';
-          delete $('f-offy').dataset.edited;
-          $('f-total').textContent = '';
-          D.names.forEach((_, i) => ($('f-use' + i).checked = true));
-          $('f-w').focus();
+          // Trong lúc lưu, người dùng có thể đã gõ món tiếp theo: chỉ xoá những ô còn nguyên như lúc bấm Thêm.
+          const typed = FIELDS.filter((id, i) => $(id).value !== sent[i]);
+          FIELDS.filter((id) => !typed.includes(id)).forEach((id) => ($(id).value = ''));
+          if (!typed.includes('f-offy')) delete $('f-offy').dataset.edited;
+          const ticks = D.names.map((_, i) => $('f-use' + i));
+          if (D.names.length !== people || ticks.every((c, i) => c.checked === !ex[i])) {
+            ticks.forEach((c) => (c.checked = true));
+          }
+          fTotal();
+          if (!typed.length) $('f-w').focus();
         }
       });
       // Xem trước số sau giảm và sau thuế (bỏ phần lẻ); server tính lại khi lưu.
@@ -1190,7 +1361,7 @@
             // Xoá trắng ô thì quay về số tự tính.
             if ($('f-offy').value.trim()) $('f-offy').dataset.edited = '1';
             else delete $('f-offy').dataset.edited;
-          } else if (id === 'f-a' || id === 'f-off') delete $('f-offy').dataset.edited;
+          } else if (recount($(id), $('f-a'), $('f-off'))) delete $('f-offy').dataset.edited;
           fTotal();
         }),
       );
@@ -1213,14 +1384,7 @@
           esc($('r-taxall').value) +
           '"></label>' +
           '<span class="r-use chips">' +
-          D.names
-            .map(
-              (_, i) =>
-                '<label class="chk"><input type="checkbox" class="r-u" checked><span class="r-nm">' +
-                esc(nm(i)) +
-                '</span></label>',
-            )
-            .join('') +
+          rUse() +
           '</span><button type="button" class="r-del" aria-label="Bỏ món này">✕</button>';
         $('r-lines').appendChild(row);
         rUpdate();
@@ -1327,6 +1491,7 @@
       }
       $('r-open').onclick = () => {
         if (!$('receipt-form').hidden) return;
+        freshDate();
         $('r-date').value = $('f-date').value || today();
         $('r-p').value = $('f-p').value;
         rReset();
@@ -1451,7 +1616,13 @@
           if (stale()) return;
           rFill(r);
           $('r-photo-msg').textContent =
-            'Đã điền ' + r.lines.length + ' món từ ảnh. Kiểm tra từng món, chọn người dùng rồi mới bấm lưu.';
+            'Đã điền ' +
+            r.lines.length +
+            ' món từ ảnh. Kiểm tra từng món, chọn người dùng rồi mới bấm lưu. Bạn còn đọc được ' +
+            r.left[0] +
+            ' ảnh trong 10 phút này và ' +
+            r.left[1] +
+            ' ảnh trong 6 giờ.';
         } catch (e) {
           if (stale()) return;
           $('r-photo-msg').className = 'err';
@@ -1496,7 +1667,7 @@
             // Xoá trắng ô thì quay về số tự tính.
             if (oy.value.trim()) oy.dataset.edited = '1';
             else delete oy.dataset.edited;
-          } else if (t.classList.contains('r-a') || t.classList.contains('r-o')) delete oy.dataset.edited;
+          } else if (recount(t, row.querySelector('.r-a'), row.querySelector('.r-o'))) delete oy.dataset.edited;
           syncOff(row.querySelector('.r-a'), row.querySelector('.r-o'), oy);
         }
         rUpdate();
@@ -1547,18 +1718,19 @@
           if (el.dataset.rate in rTaxEdited) taxes[el.dataset.rate] = v;
         }
         $('r-submit').disabled = true;
-        const ok = await run(
+        // Khoá cả form trong lúc lưu: phần sửa lúc này không kịp vào hoá đơn, và Huỷ không dừng được lần lưu.
+        $('receipt-form').inert = true;
+        const ok = await save(
           'addReceipt',
-          [
-            {
-              date: $('r-date').value,
-              p: +$('r-p').value,
-              lines: lines.map((l) => ({ w: l.w, a: l.a, off: l.off, offYen: l.offYen, tax: l.rate, ex: l.ex })),
-              taxes,
-            },
-          ],
+          {
+            date: $('r-date').value,
+            p: +$('r-p').value,
+            lines: lines.map((l) => ({ w: l.w, a: l.a, off: l.off, offYen: l.offYen, tax: l.rate, ex: l.ex })),
+            taxes,
+          },
           $('r-msg'),
         );
+        $('receipt-form').inert = false;
         $('r-submit').disabled = false;
         if (ok) {
           rSeq++;
@@ -1584,6 +1756,7 @@
             await run('getData', [], $('top-err'));
             $('top-err').textContent = m;
             $('top-err').hidden = false;
+            topPassing = false;
             $('top-err').scrollIntoView({ block: 'center' });
           }
         }
@@ -1599,6 +1772,7 @@
         $('p-date').value = today();
         $('p-msg').textContent = '';
         $('pay-msg').textContent = '';
+        $('pay-form').classList.remove('tried');
         $('pay-form').hidden = false;
         payWarn();
         $('p-amt').focus();
@@ -1656,6 +1830,7 @@
         }
         paySaving = true;
         $('p-submit').disabled = true;
+        $('p-cancel').disabled = true;
         const ok = await run(
           'markPaid',
           [payVersion, payShown, { from, to, amt: +raw, date: $('p-date').value }],
@@ -1663,6 +1838,7 @@
         );
         paySaving = false;
         $('p-submit').disabled = false;
+        $('p-cancel').disabled = false;
         if (ok) {
           $('pay-form').hidden = true;
           $('pay-msg').textContent = 'Đã ghi: ' + nm(from) + ' → ' + nm(to) + ' ' + yen(+raw) + '.';
@@ -1700,6 +1876,7 @@
           ? `Các lần chuyển đã ghi: ${paid.join('; ')}. Kiểm tra lại cho đúng tiền đã chuyển thật. Khi chốt, các khoản mua và các lần chuyển được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.`
           : 'Kỳ này không ai phải chuyển tiền. Khi chốt, các khoản mua được đưa vào lịch sử, phần lẻ của từng người được giữ lại cho lần sau.';
         $('confirm').hidden = false;
+        $('confirm-no').focus();
       };
       $('confirm-no').onclick = () => {
         $('confirm').hidden = true;
@@ -1711,8 +1888,10 @@
           return;
         }
         $('confirm-yes').disabled = true;
+        $('confirm-no').disabled = true;
         const ok = await run('settle', [settleVersion, settleShown], $('settle-msg'));
         $('confirm-yes').disabled = false;
+        $('confirm-no').disabled = false;
         $('confirm').hidden = true;
         if (ok) $('settle-msg').textContent = 'Đã chốt sổ. Phần lẻ được giữ lại cho lần sau.';
         else {
@@ -1724,25 +1903,40 @@
       };
       $('s-save').onclick = async () => {
         $('s-msg').textContent = '';
-        const names = D.names.map((_, i) => $('s-n' + i).value.trim());
+        const people = +$('s-count').value;
+        const names = Array.from({ length: people }, (_, i) => $('s-n' + i).value.trim());
         if (names.some((n) => !n)) {
           $('s-msg').textContent = 'Nhập đủ tên ' + names.length + ' người.';
           $('s-n' + names.findIndex((n) => !n)).focus();
           return;
         }
-        const ok = await run('saveSettings', [{ names }], $('s-msg'));
+        const ok = await run(
+          'saveSettings',
+          [people === D.names.length ? { names } : { names, people, version: D.version }],
+          $('s-msg'),
+        );
         if (ok) {
           namesDirty = false;
           D.names.forEach((n, i) => ($('s-n' + i).value = n));
           $('s-msg').textContent = 'Đã lưu.';
         }
       };
-      $('s-names').addEventListener('input', () => {
+      const editSettings = () => {
+        if (!namesDirty) {
+          namesBase = D.names.length;
+          namesCut = [];
+        }
         namesDirty = true;
         $('s-msg').textContent = '';
+      };
+      $('s-names').addEventListener('input', editSettings);
+      $('s-count').addEventListener('change', () => {
+        editSettings();
+        drawNames();
       });
       $('reload').onclick = () => load();
       document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') freshDate();
         if (document.visibilityState === 'visible' && D && !busy) load(true);
       });
       load();
