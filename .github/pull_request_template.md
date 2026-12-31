@@ -35,7 +35,7 @@
 - [ ] `npm run check` passes (ESLint + Prettier + tests; CI runs the same)
 - [ ] Tried the change in a deployed Apps Script web app, or not needed
 - [ ] Existing sheets still load (no layout change, or migration described in Notes)
-- [ ] No spending data, sheet IDs or web app URLs in the diff
+- [ ] No spending data, sheet IDs, web app URLs or email addresses in the diff or the commits (except GitHub noreply)
 
 <!-- Steps to try this change in a real Apps Script web app, in Vietnamese, collapsed. Use a new test sheet, never the real book. Give made-up inputs and the exact result to expect. If the app doesn't change (docs, CI, tests only), write "Không cần: <lý do>" instead of steps. -->
 
